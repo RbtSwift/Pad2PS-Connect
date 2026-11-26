@@ -3,54 +3,106 @@ interface Pad2PSIconProps {
   accentColor?: string;
 }
 
-export function Pad2PSIcon({
-  className = 'w-10 h-6',
+export function Pad2PSConnectIcon({
+  className = 'w-10 h-10',
   accentColor = 'var(--accent-color)',
 }: Pad2PSIconProps) {
   return (
     <svg
-      viewBox="1.5 8 29 18.5"
+      viewBox="0 0 40 40"
       fill="none"
       className={className}
       aria-hidden="true"
     >
-      <g transform="translate(-1.2 -1.2) scale(1.075)">
-        <path
-          d="M8.8 10.2C6.4 10.2 4.8 12.1 4.4 14.8L3.4 20.6C3.1 22.6 4.4 24.2 6.1 24.2C7.6 24.2 8.7 22.8 9.6 20.8C10.2 19.4 10.9 19 11.9 19.6C12.8 20.2 14.1 20.5 16 20.5C17.9 20.5 19.2 20.2 20.1 19.6C21.1 19 21.8 19.4 22.4 20.8C23.3 22.8 24.4 24.2 25.9 24.2C27.6 24.2 28.9 22.6 28.6 20.6L27.6 14.8C27.2 12.1 25.6 10.2 23.2 10.2C21.6 10.2 20.6 11 19.5 11.2H12.5C11.4 11 10.4 10.2 8.8 10.2Z"
-          fill="#121216"
-          stroke={accentColor}
-          strokeWidth="1.55"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M8.1 15.1H10.9M9.5 13.7V16.5"
-          stroke="#FAFAFA"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-        />
-        <circle cx="22.5" cy="13.2" r="0.95" fill="#34D399" />
-        <circle cx="24.2" cy="14.9" r="0.95" fill="#FB7185" />
-        <circle cx="22.5" cy="16.6" r="0.95" fill="#60A5FA" />
-        <circle cx="20.8" cy="14.9" r="0.95" fill="#F472B6" />
-        <text
-          x="16"
-          y="17.8"
-          textAnchor="middle"
-          fill="#FAFAFA"
-          stroke={accentColor}
-          strokeWidth="0.35"
-          style={{
-            fontFamily: '"Orbitron", "Outfit", sans-serif',
-            fontWeight: 900,
-            fontSize: '8.5px',
-          }}
-        >
-          2
-        </text>
-      </g>
+      <defs>
+        <linearGradient id="pad2ps-connect-bg" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#181820" />
+          <stop offset="100%" stopColor="#0C0C10" />
+        </linearGradient>
+      </defs>
+
+      {/* Rounded Emblem Base */}
+      <rect
+        x="2"
+        y="2"
+        width="36"
+        height="36"
+        rx="10"
+        fill="url(#pad2ps-connect-bg)"
+        stroke={accentColor}
+        strokeOpacity="0.65"
+        strokeWidth="1.5"
+      />
+
+      {/* Desktop / Laptop Display Frame */}
+      <rect
+        x="7.5"
+        y="11"
+        width="17"
+        height="12.5"
+        rx="2.6"
+        fill="#0B0B0F"
+        stroke="#FAFAFA"
+        strokeWidth="1.65"
+      />
+      <path
+        d="M16 23.5V26.2M12.2 26.5H19.8"
+        stroke="#A1A1AA"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+
+      {/* Subtle Signal Node inside Desktop Display */}
+      <path
+        d="M11.5 17.2H17.5"
+        stroke={accentColor}
+        strokeOpacity="0.7"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <circle cx="11.5" cy="17.2" r="1.15" fill={accentColor} />
+
+      {/* Wireless Wi-Fi / LAN Waves */}
+      <circle cx="26.4" cy="13.4" r="1.15" fill={accentColor} />
+      <path
+        d="M26.4 10.4C28.1 10.4 29.4 11.7 29.4 13.4"
+        stroke="#FAFAFA"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M26.4 7.5C29.7 7.5 32.3 10.1 32.3 13.4"
+        stroke={accentColor}
+        strokeWidth="1.55"
+        strokeLinecap="round"
+      />
+
+      {/* Clean Cutout Backing for Overlapping Smartphone */}
+      <rect x="20.2" y="15.2" width="13.4" height="17.6" rx="3.4" fill="#101015" />
+
+      {/* Smartphone Frame */}
+      <rect
+        x="21.8"
+        y="16.8"
+        width="10.2"
+        height="14.4"
+        rx="2.5"
+        fill="#0B0B0F"
+        stroke={accentColor}
+        strokeWidth="1.75"
+      />
+      <path
+        d="M25.4 19.2H28.4"
+        stroke="#FAFAFA"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+      <circle cx="26.9" cy="28.3" r="0.95" fill="#FAFAFA" />
     </svg>
   );
 }
+
+export const Pad2PSIcon = Pad2PSConnectIcon;
 
 interface Pad2PSConnectLogoProps {
   compact?: boolean;
@@ -62,16 +114,16 @@ export function Pad2PSConnectLogo({compact = false}: Pad2PSConnectLogoProps) {
       <div
         className="shrink-0 transition-transform duration-200 group-hover:scale-105"
         style={{
-          filter: 'drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.38))',
+          filter: 'drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.35))',
         }}
       >
-        <Pad2PSIcon className={compact ? 'w-9 h-6' : 'w-11 h-7'} />
+        <Pad2PSConnectIcon className={compact ? 'w-8 h-8' : 'w-10 h-10'} />
       </div>
 
       <div className="min-w-0">
         <div className="flex items-baseline gap-1.5 leading-none">
           <span
-            className={compact ? 'text-[15px] tracking-tight' : 'text-[19px] tracking-tight'}
+            className={compact ? 'text-[15px] tracking-tight' : 'text-[18px] tracking-tight'}
             style={{
               fontFamily: '"Orbitron", "Outfit", ui-sans-serif, sans-serif',
               fontWeight: 800,
