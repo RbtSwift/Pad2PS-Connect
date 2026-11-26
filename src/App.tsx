@@ -5,6 +5,7 @@
 
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {FindDeviceModal} from './components/FindDeviceModal';
+import {OnboardingModal} from './components/OnboardingModal';
 import {PairingModal, type PairingModalMode} from './components/PairingModal';
 import {PluginSettingsModal} from './components/PluginSettingsModal';
 import {ToastStack} from './components/ToastStack';
@@ -36,6 +37,7 @@ import {
   type HostMachineInfo,
   type MediaTrackState,
   type MobileTab,
+  type NetworkLogEntry,
   type NotificationItem,
   type PluginId,
   type RemoteCommand,
@@ -103,6 +105,12 @@ export default function App() {
   const [alarmTarget, setAlarmTarget] = useState<Device | null>(null);
   const [isPluginsModalOpen, setIsPluginsModalOpen] = useState(false);
   const [settingsModalTab, setSettingsModalTab] = useState<'general' | 'modules'>('general');
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(
+    () => !connectService.hasCompletedOnboarding()
+  );
+  const [networkLogs, setNetworkLogs] = useState<NetworkLogEntry[]>(() =>
+    connectService.getLogs()
+  );
 
   // Modules & Feature State (Zero-Data Initial State)
   const [transfers, setTransfers] = useState<TransferItem[]>(INITIAL_TRANSFERS);
@@ -127,6 +135,15 @@ export default function App() {
     applyNeonThemeToDocument(activeTheme);
     connectService.saveThemeId(activeTheme.id);
   }, [activeTheme]);
+
+  // Subscribe to diagnostic network logs from connectService
+  useEffect(() => {
+    return connectService.subscribe((event) => {
+      if (event.type === 'log:added' || event.type === 'logs:cleared') {
+        setNetworkLogs(connectService.getLogs());
+      }
+    });
+  }, []);
 
   // Keep localStorage synced when automations, commands, plugins, or general settings change
   useEffect(() => {
@@ -269,12 +286,15 @@ export default function App() {
   const handleScanDevices = () => {
     if (isScanning) return;
     setIsScanning(true);
+    connectService.addLog(t.logEvents.scanStarted);
     connectService.scanNetwork(devices, (discovered) => {
       setIsScanning(false);
       if (discovered.length === 0) {
+        connectService.addLog(t.logEvents.scanDoneZero);
         pushToast(t.toasts.scanNoneTitle, t.toasts.scanNoneDetail, 'warning');
       } else {
         const reachable = discovered.filter((d) => d.state !== 'offline').length;
+        connectService.addLog(fmt(t.logEvents.scanDoneCount, {count: reachable}));
         pushToast(
           t.toasts.scanDoneTitle,
           fmt(t.toasts.scanDoneDetail, {count: reachable}),
@@ -291,6 +311,9 @@ export default function App() {
     mode: PairingModalMode = 'code'
   ) => {
     connectService.requestPairing(device, mode);
+    connectService.addLog(
+      fmt(t.logEvents.pairingRequested, {mode, name: device.name, ip: device.ip})
+    );
     setPairingMode(mode);
     setPairingTarget(device);
     setIsPairingModalOpen(true);
@@ -312,6 +335,9 @@ export default function App() {
 
   const handleAcceptPairing = (device: Device) => {
     const connected = connectService.acceptPairing(device);
+    connectService.addLog(
+      fmt(t.logEvents.pairingAccepted, {name: connected.name, ip: connected.ip})
+    );
     setDevices((prev) => prev.map((d) => (d.id === connected.id ? connected : d)));
     setSelectedDeviceId(connected.id);
     setIsPairingModalOpen(false);
@@ -326,6 +352,7 @@ export default function App() {
 
   const handleRejectPairing = (device: Device) => {
     connectService.rejectPairing(device);
+    connectService.addLog(fmt(t.logEvents.pairingRejected, {name: device.name}));
     setIsPairingModalOpen(false);
     setPairingTarget(null);
     pushToast(
@@ -337,6 +364,7 @@ export default function App() {
 
   const handleUnpair = (device: Device) => {
     const unpaired = connectService.unpairDevice(device);
+    connectService.addLog(fmt(t.logEvents.deviceUnpaired, {name: device.name}));
     setDevices((prev) => prev.map((d) => (d.id === unpaired.id ? unpaired : d)));
     pushToast(
       t.toasts.unpairedTitle,
@@ -348,6 +376,7 @@ export default function App() {
   // Ping & Find Device
   const handlePing = (device: Device) => {
     connectService.sendPing(device);
+    connectService.addLog(fmt(t.logEvents.pingSent, {name: device.name, ip: device.ip}));
     pushToast(
       fmt(t.toasts.pingTitle, {name: device.name}),
       t.toasts.pingDetail,
@@ -358,6 +387,7 @@ export default function App() {
 
   const handleFindDevice = (device: Device) => {
     connectService.ringDevice(device);
+    connectService.addLog(fmt(t.logEvents.alarmStarted, {name: device.name}));
     setAlarmTarget(device);
   };
 
@@ -391,6 +421,9 @@ export default function App() {
     files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>
   ) => {
     connectService.sendFiles(selectedDevice, files);
+    connectService.addLog(
+      fmt(t.logEvents.filesSent, {count: files.length, target: targetLabel})
+    );
     const newItems: TransferItem[] = files.map((file, idx) => ({
       id: `tr-${Date.now()}-${idx}`,
       name: file.name,
@@ -415,6 +448,9 @@ export default function App() {
   const handleSendUrl = (rawUrl: string) => {
     const formatted = rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`;
     connectService.sendUrl(selectedDevice, formatted);
+    connectService.addLog(
+      fmt(t.logEvents.urlSent, {target: targetLabel, url: formatted})
+    );
     const item: TransferItem = {
       id: `tr-url-${Date.now()}`,
       name: formatted,
@@ -461,6 +497,7 @@ export default function App() {
 
   const handlePushClipboard = (text: string) => {
     connectService.syncClipboard(selectedDevice, text);
+    connectService.addLog(fmt(t.logEvents.clipboardSynced, {target: targetLabel}));
     setClipboardText(text);
     pushToast(
       t.toasts.clipboardUpdatedTitle,
@@ -676,6 +713,7 @@ export default function App() {
   // Remote Commands (Persisted via connectService)
   const handleExecuteCommand = (command: RemoteCommand) => {
     connectService.executeRemoteCommand(selectedDevice, command);
+    connectService.addLog(fmt(t.logEvents.commandExecuted, {name: command.name}));
     pushToast(
       fmt(t.toasts.commandExecutedTitle, {name: command.name}),
       `$ ${command.command}`,
@@ -712,6 +750,7 @@ export default function App() {
   // SFTP Remote File Download
   const handleDownloadRemoteFile = (entry: RemoteFsEntry, fullPath: string) => {
     connectService.downloadRemoteFile(selectedDevice, entry, fullPath);
+    connectService.addLog(fmt(t.logEvents.sftpDownload, {path: fullPath}));
     const newTransfer: TransferItem = {
       id: `tr-sftp-${Date.now()}`,
       name: entry.name,
@@ -882,6 +921,7 @@ export default function App() {
         device={alarmTarget}
         onStop={() => {
           connectService.stopRinging();
+          connectService.addLog(t.logEvents.alarmStopped);
           setAlarmTarget(null);
           pushToast(t.toasts.alarmStoppedTitle, t.toasts.alarmStoppedDetail, 'accent');
         }}
@@ -897,7 +937,48 @@ export default function App() {
         onThemeChange={setThemeId}
         onTogglePlugin={handleTogglePlugin}
         onEnableAll={handleEnableAllPlugins}
+        networkLogs={networkLogs}
+        onCopyLogs={async () => {
+          const formatted = networkLogs
+            .map((entry) => `[${entry.timestamp}] ${entry.message}`)
+            .join('\n');
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(formatted);
+            }
+          } catch {
+            // Fallback gracefully inside restricted iframes
+          }
+          pushToast(
+            t.toasts.logsCopiedTitle,
+            fmt(t.toasts.logsCopiedDetail, {count: networkLogs.length}),
+            'success'
+          );
+        }}
+        onClearLogs={() => {
+          connectService.clearLogs();
+          pushToast(t.toasts.logsClearedTitle, undefined, 'accent');
+        }}
         onClose={() => setIsPluginsModalOpen(false)}
+      />
+
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        initialDeviceName={generalSettings.deviceName}
+        onComplete={(deviceName) => {
+          const nextSettings = {...generalSettings, deviceName};
+          setGeneralSettings(nextSettings);
+          connectService.saveGeneralSettings(nextSettings);
+          connectService.markOnboardingCompleted();
+          setHostInfo(detectLocalHostInfo(deviceName));
+          setIsOnboardingOpen(false);
+          pushToast(
+            t.toasts.onboardingSavedTitle,
+            t.toasts.onboardingSavedDetail,
+            'success',
+            true
+          );
+        }}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

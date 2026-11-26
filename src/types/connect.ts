@@ -176,6 +176,12 @@ export interface ToastMessage {
   tone?: 'accent' | 'success' | 'warning' | 'danger';
 }
 
+export interface NetworkLogEntry {
+  id: string;
+  timestamp: string;
+  message: string;
+}
+
 export interface PcHardwareSpecs {
   osAndArch: string | null;
   processor: string | null;

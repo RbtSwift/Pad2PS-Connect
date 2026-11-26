@@ -1,9 +1,13 @@
 import {
+  Check,
   CheckCheck,
+  Copy,
   Globe,
   Palette,
   Settings2,
   SlidersHorizontal,
+  Terminal,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
@@ -15,6 +19,7 @@ import {
   type AutoAcceptFilesMode,
   type GeneralSettings,
   type LocaleCode,
+  type NetworkLogEntry,
   type PluginId,
 } from '../types/connect';
 
@@ -28,6 +33,9 @@ interface PluginSettingsModalProps {
   onThemeChange: (themeId: string) => void;
   onTogglePlugin: (pluginId: PluginId) => void;
   onEnableAll: () => void;
+  networkLogs: NetworkLogEntry[];
+  onCopyLogs: () => void;
+  onClearLogs: () => void;
   onClose: () => void;
 }
 
@@ -41,11 +49,15 @@ export function PluginSettingsModal({
   onThemeChange,
   onTogglePlugin,
   onEnableAll,
+  networkLogs,
+  onCopyLogs,
+  onClearLogs,
   onClose,
 }: PluginSettingsModalProps) {
   const {locale, setLocale, t, fmt} = useI18n();
   const [activeTab, setActiveTab] = useState<'general' | 'modules'>(initialTab);
   const [deviceNameDraft, setDeviceNameDraft] = useState(generalSettings.deviceName);
+  const [logsCopied, setLogsCopied] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -338,6 +350,75 @@ export function PluginSettingsModal({
                       />
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Discreet Local Network Diagnostic Logs */}
+              <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/90 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Terminal
+                      className="w-4 h-4 shrink-0"
+                      style={{color: 'var(--accent-color)'}}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#FAFAFA] truncate">
+                        {t.settings.logs.title}
+                      </p>
+                      <p className="text-[11px] text-[#71717A] truncate">
+                        {t.settings.logs.subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={networkLogs.length === 0}
+                      onClick={() => {
+                        onCopyLogs();
+                        setLogsCopied(true);
+                        window.setTimeout(() => setLogsCopied(false), 1600);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#16161E] hover:bg-[#20202C] disabled:opacity-40 border border-zinc-800 text-[11px] font-medium text-[#D4D4D8] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {logsCopied ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
+                      )}
+                      <span>
+                        {logsCopied ? t.settings.logs.copiedBadge : t.settings.logs.copyLogs}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={networkLogs.length === 0}
+                      onClick={onClearLogs}
+                      className="h-8 px-2.5 rounded-lg bg-[#16161E] hover:bg-red-500/15 disabled:opacity-40 border border-zinc-800 text-[11px] font-medium text-[#A1A1AA] hover:text-red-400 inline-flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{t.settings.logs.clearLogs}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-[#08080B] border border-zinc-800/80 p-2.5 max-h-36 overflow-y-auto font-mono text-[11px] space-y-1">
+                  {networkLogs.length === 0 ? (
+                    <p className="text-[#71717A] text-center py-2">
+                      {t.settings.logs.empty}
+                    </p>
+                  ) : (
+                    networkLogs.map((entry) => (
+                      <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
+                        <span className="text-[#71717A] shrink-0 tabular-nums">
+                          [{entry.timestamp}]
+                        </span>
+                        <span className="text-[#D4D4D8] break-words">{entry.message}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </>

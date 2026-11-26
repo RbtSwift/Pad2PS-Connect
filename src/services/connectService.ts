@@ -13,6 +13,7 @@ import {
   type DeviceSpecs,
   type GeneralSettings,
   type HostMachineInfo,
+  type NetworkLogEntry,
   type PluginId,
   type RemoteCommand,
   type RemoteFsEntry,
@@ -26,6 +27,7 @@ const STORAGE_KEYS = {
   commands: 'pad2ps_connect_commands',
   enabledPlugins: 'pad2ps_connect_plugins',
   themeId: 'pad2ps_connect_theme',
+  onboardingDone: 'pad2ps_connect_onboarding_done',
 } as const;
 
 export type ConnectServiceEvent =
@@ -54,7 +56,9 @@ export type ConnectServiceEvent =
   | {type: 'presentation:slide'; target: Device | null; slideNumber: number}
   | {type: 'sftp:download'; target: Device | null; entry: RemoteFsEntry; fullPath: string}
   | {type: 'specs:local_requested'; specs: DeviceSpecs}
-  | {type: 'specs:remote_requested'; target: Device | null; specs: DeviceSpecs | null};
+  | {type: 'specs:remote_requested'; target: Device | null; specs: DeviceSpecs | null}
+  | {type: 'log:added'; entry: NetworkLogEntry}
+  | {type: 'logs:cleared'};
 
 export type ConnectServiceListener = (event: ConnectServiceEvent) => void;
 
@@ -79,6 +83,7 @@ function safeWriteJson<T>(key: string, value: T): void {
 class ConnectService {
   private listeners = new Set<ConnectServiceListener>();
   private scanTimer: number | null = null;
+  private logs: NetworkLogEntry[] = [];
 
   subscribe(listener: ConnectServiceListener): () => void {
     this.listeners.add(listener);
@@ -158,6 +163,51 @@ class ConnectService {
     } catch {
       // Ignore storage access errors
     }
+  }
+
+  hasCompletedOnboarding(): boolean {
+    try {
+      return window.localStorage.getItem(STORAGE_KEYS.onboardingDone) === 'true';
+    } catch {
+      return true;
+    }
+  }
+
+  markOnboardingCompleted(): void {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.onboardingDone, 'true');
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  /* ---- Diagnostic Network Logs (Zero-Data initial state) ---- */
+
+  addLog(message: string): NetworkLogEntry {
+    const trimmed = message.trim();
+    const now = new Date();
+    const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+    const entry: NetworkLogEntry = {
+      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp,
+      message: trimmed,
+    };
+
+    this.logs = [entry, ...this.logs].slice(0, 200);
+    this.emit({type: 'log:added', entry});
+    return entry;
+  }
+
+  getLogs(): NetworkLogEntry[] {
+    return [...this.logs];
+  }
+
+  clearLogs(): void {
+    this.logs = [];
+    this.emit({type: 'logs:cleared'});
   }
 
   /* ---- Local Network Actions (Ready for Electron IPC / Capacitor Bridge) ---- */
