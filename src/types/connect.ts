@@ -1,19 +1,26 @@
 /**
- * Tipos centrais e estados iniciais (Zero-Data) do Pad2PS Connect.
+ * Tipos centrais, constantes iniciais (Zero-Data) e configurações persistentes do Pad2PS Connect.
  * Estruturado para integração direta com IPC Electron (Desktop) e Capacitor (Android).
  */
+
+export type LocaleCode = 'pt-BR' | 'en-US';
 
 export type MobileTab = 'home' | 'control' | 'files' | 'more';
 
 export type DeviceState = 'connected' | 'available' | 'offline';
 
+export type DeviceType = 'pc' | 'mobile';
+
 export type DeviceKind = 'phone' | 'desktop' | 'laptop' | 'tablet';
+
+export type AutoAcceptFilesMode = 'ask' | 'paired' | 'never';
 
 /** Representa um dispositivo descoberto ou pareado na rede Wi-Fi / LAN local. */
 export interface Device {
   id: string;
   name: string;
   os: string;
+  deviceType: DeviceType;
   kind: DeviceKind;
   state: DeviceState;
   ip: string;
@@ -28,13 +35,21 @@ export interface Device {
 /** Alias de compatibilidade para componentes de lista de rede. */
 export type NetworkDevice = Device;
 
+export type HostPlatformKey = 'android' | 'linux' | 'windows' | 'macos' | 'local';
+
 /** Identidade dinâmica da máquina/dispositivo hospedeiro local. */
 export interface HostMachineInfo {
-  hostname: string;
-  platformLabel: string;
-  networkLabel: string;
-  localIpLabel: string;
+  customName: string;
+  platformKey: HostPlatformKey;
+  deviceType: DeviceType;
   online: boolean;
+}
+
+/** Configurações Gerais persistidas em localStorage. */
+export interface GeneralSettings {
+  deviceName: string;
+  soundNotifications: boolean;
+  autoAcceptFiles: AutoAcceptFilesMode;
 }
 
 export type PluginId =
@@ -47,12 +62,11 @@ export type PluginId =
   | 'remoteCommands'
   | 'presentation'
   | 'fileBrowser'
-  | 'automations';
+  | 'automations'
+  | 'deviceSpecs';
 
-export interface PluginMeta {
+export interface PluginDefinition {
   id: PluginId;
-  name: string;
-  description: string;
   category: 'transferencia' | 'controle' | 'sistema' | 'automacoes';
 }
 
@@ -98,15 +112,29 @@ export interface SmsConversation {
   messages: SmsMessage[];
 }
 
+export type AutomationTriggerKey =
+  | 'call_received'
+  | 'battery_below_15'
+  | 'wifi_connected'
+  | 'file_received'
+  | 'device_locked';
+
+export type AutomationActionKey =
+  | 'pause_media'
+  | 'desktop_alert'
+  | 'sync_clipboard'
+  | 'mute_volume'
+  | 'open_launcher';
+
 /** Regra de automação por contexto no formato Quando [gatilho] -> Então [ação]. */
 export interface AutomationRule {
   id: string;
-  triggerKey: string;
-  triggerLabel: string;
-  actionKey: string;
-  actionLabel: string;
+  triggerKey: AutomationTriggerKey | string;
+  triggerLabel?: string;
+  actionKey: AutomationActionKey | string;
+  actionLabel?: string;
   enabled: boolean;
-  lastTriggered?: string;
+  lastTriggeredKey?: 'newly_created' | 'tested_now';
 }
 
 /** Atalho de comando remoto executável no host conectado. */
@@ -148,6 +176,36 @@ export interface ToastMessage {
   tone?: 'accent' | 'success' | 'warning' | 'danger';
 }
 
+export interface PcHardwareSpecs {
+  osAndArch: string | null;
+  processor: string | null;
+  memoryRam: string | null;
+  graphicsGpu: string | null;
+  storage: string | null;
+  motherboardOrModel: string | null;
+  displayResolution: string | null;
+}
+
+export interface MobileHardwareSpecs {
+  manufacturerAndModel: string | null;
+  androidVersion: string | null;
+  chipsetAndArch: string | null;
+  memoryRam: string | null;
+  internalStorage: string | null;
+  displayResolution: string | null;
+  batteryCapacityAndHealth: string | null;
+}
+
+export interface DeviceSpecs {
+  deviceId: string;
+  deviceName: string;
+  deviceType: DeviceType;
+  source: 'local' | 'remote';
+  collectedAt: string | null;
+  pc?: PcHardwareSpecs;
+  mobile?: MobileHardwareSpecs;
+}
+
 /* ============================================================================
  * Estados Iniciais Vazios (Zero-Data / Produção)
  * ============================================================================ */
@@ -172,67 +230,24 @@ export const INITIAL_MEDIA_STATE: MediaTrackState = {
   muted: false,
 };
 
-export const PLUGIN_DEFINITIONS: PluginMeta[] = [
-  {
-    id: 'fileTransfer',
-    name: 'Compartilhamento de Arquivos e Links',
-    description: 'Envio direto de arquivos via LAN e abertura instantânea de URLs no navegador.',
-    category: 'transferencia',
-  },
-  {
-    id: 'clipboard',
-    name: 'Área de Transferência Compartilhada',
-    description: 'Sincronização bidirecional automática de textos e links copiados.',
-    category: 'transferencia',
-  },
-  {
-    id: 'touchpad',
-    name: 'Entrada Remota (Touchpad, Teclado e Gamepad)',
-    description: 'Controle o cursor, cliques, digitação e gamepad virtual pela rede local.',
-    category: 'controle',
-  },
-  {
-    id: 'mediaControl',
-    name: 'Controle Multimídia (MPRIS)',
-    description: 'Reprodução, troca de faixas, barra de progresso e volume do sistema.',
-    category: 'controle',
-  },
-  {
-    id: 'notifications',
-    name: 'Notificações e Chamadas',
-    description: 'Espelhamento de alertas com resposta rápida e monitoramento de ligações.',
-    category: 'sistema',
-  },
-  {
-    id: 'sms',
-    name: 'Central de SMS & Mensagens Rápidas',
-    description: 'Visualize conversas SMS do celular e responda direto pelo teclado do PC.',
-    category: 'sistema',
-  },
-  {
-    id: 'remoteCommands',
-    name: 'Comandos Remotos',
-    description: 'Botões personalizáveis para executar ações e scripts no computador.',
-    category: 'sistema',
-  },
-  {
-    id: 'presentation',
-    name: 'Controle de Apresentação (Slides)',
-    description: 'Avance ou volte slides e utilize o ponteiro laser em tela cheia.',
-    category: 'controle',
-  },
-  {
-    id: 'fileBrowser',
-    name: 'Navegação Remota (SFTP)',
-    description: 'Explore pastas do armazenamento interno do dispositivo pareado e baixe arquivos.',
-    category: 'transferencia',
-  },
-  {
-    id: 'automations',
-    name: 'Automações por Contexto',
-    description: 'Regras locais automáticas baseadas em bateria, chamadas e rede Wi-Fi.',
-    category: 'automacoes',
-  },
+export const INITIAL_GENERAL_SETTINGS: GeneralSettings = {
+  deviceName: '',
+  soundNotifications: true,
+  autoAcceptFiles: 'ask',
+};
+
+export const PLUGIN_DEFINITIONS: PluginDefinition[] = [
+  {id: 'fileTransfer', category: 'transferencia'},
+  {id: 'clipboard', category: 'transferencia'},
+  {id: 'touchpad', category: 'controle'},
+  {id: 'mediaControl', category: 'controle'},
+  {id: 'notifications', category: 'sistema'},
+  {id: 'sms', category: 'sistema'},
+  {id: 'remoteCommands', category: 'sistema'},
+  {id: 'presentation', category: 'controle'},
+  {id: 'fileBrowser', category: 'transferencia'},
+  {id: 'automations', category: 'automacoes'},
+  {id: 'deviceSpecs', category: 'sistema'},
 ];
 
 export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
@@ -246,57 +261,58 @@ export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
   presentation: true,
   fileBrowser: true,
   automations: true,
+  deviceSpecs: true,
 };
 
-export const AUTOMATION_TRIGGER_OPTIONS = [
-  {key: 'call_received', label: 'receber uma chamada no celular'},
-  {key: 'battery_below_15', label: 'a bateria do celular cair abaixo de 15%'},
-  {key: 'wifi_connected', label: 'conectar na rede Wi-Fi local'},
-  {key: 'file_received', label: 'receber um novo arquivo via LAN'},
-  {key: 'device_locked', label: 'bloquear a tela do computador'},
+export const AUTOMATION_TRIGGER_KEYS: AutomationTriggerKey[] = [
+  'call_received',
+  'battery_below_15',
+  'wifi_connected',
+  'file_received',
+  'device_locked',
 ];
 
-export const AUTOMATION_ACTION_OPTIONS = [
-  {key: 'pause_media', label: 'Pausar mídia do PC automaticamente'},
-  {key: 'desktop_alert', label: 'Exibir alerta discreto no PC'},
-  {key: 'sync_clipboard', label: 'Sincronizar área de transferência automaticamente'},
-  {key: 'mute_volume', label: 'Silenciar volume do sistema'},
-  {key: 'open_launcher', label: 'Abrir Pad2PS-Launcher no PC'},
+export const AUTOMATION_ACTION_KEYS: AutomationActionKey[] = [
+  'pause_media',
+  'desktop_alert',
+  'sync_clipboard',
+  'mute_volume',
+  'open_launcher',
 ];
 
 /**
  * Lê informações básicas reais do ambiente sem inventar hardware, IP ou bateria.
  */
-export function detectLocalHostInfo(): HostMachineInfo {
+export function detectLocalHostInfo(customName = ''): HostMachineInfo {
   if (typeof navigator === 'undefined') {
     return {
-      hostname: 'Este Dispositivo',
-      platformLabel: 'Sistema Local',
-      networkLabel: 'Aguardando rede...',
-      localIpLabel: 'Aguardando rede...',
+      customName,
+      platformKey: 'local',
+      deviceType: 'pc',
       online: true,
     };
   }
 
   const ua = navigator.userAgent.toLowerCase();
-  let platformLabel = 'Sistema Local';
-  if (ua.includes('android')) {
-    platformLabel = 'Android';
+  let platformKey: HostPlatformKey = 'local';
+  let deviceType: DeviceType = 'pc';
+
+  if (ua.includes('android') || ua.includes('iphone') || ua.includes('ipad') || ua.includes('mobile')) {
+    platformKey = ua.includes('android') ? 'android' : 'local';
+    deviceType = 'mobile';
   } else if (ua.includes('linux')) {
-    platformLabel = 'Linux';
+    platformKey = 'linux';
   } else if (ua.includes('windows')) {
-    platformLabel = 'Windows';
+    platformKey = 'windows';
   } else if (ua.includes('mac')) {
-    platformLabel = 'macOS';
+    platformKey = 'macos';
   }
 
-  const online = navigator.onLine;
   return {
-    hostname: 'Este Dispositivo',
-    platformLabel,
-    networkLabel: online ? 'Rede local ativa' : 'Sem conexão Wi-Fi / LAN',
-    localIpLabel: 'Aguardando rede...',
-    online,
+    customName: customName.trim(),
+    platformKey,
+    deviceType,
+    online: navigator.onLine,
   };
 }
 

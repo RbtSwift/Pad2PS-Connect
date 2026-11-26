@@ -1,5 +1,6 @@
 import {Check, ClipboardCopy, ClipboardPaste, RefreshCw} from 'lucide-react';
 import {useState} from 'react';
+import {useI18n} from '../i18n';
 
 interface ClipboardModuleProps {
   deviceName: string | null;
@@ -18,6 +19,7 @@ export function ClipboardModule({
   onCopyText,
   onPushClipboard,
 }: ClipboardModuleProps) {
+  const {t, fmt} = useI18n();
   const [draftText, setDraftText] = useState('');
   const [justCopied, setJustCopied] = useState(false);
 
@@ -43,22 +45,22 @@ export function ClipboardModule({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Área de Transferência
+            {t.clipboard.title}
           </h3>
           <p className="text-xs text-[#A1A1AA] truncate">
             {deviceName
-              ? `Sincronizada com ${deviceName}`
-              : 'Aguardando dispositivo conectado'}
+              ? fmt(t.clipboard.subtitleConnected, {name: deviceName})
+              : t.clipboard.subtitleIdle}
           </p>
         </div>
 
         <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-          <span className="text-xs text-[#A1A1AA]">Auto-sync</span>
+          <span className="text-xs text-[#A1A1AA]">{t.clipboard.autoSync}</span>
           <button
             type="button"
             role="switch"
             aria-checked={autoSync}
-            aria-label="Sincronização automática da área de transferência"
+            aria-label={t.clipboard.autoSyncAria}
             onClick={onToggleAutoSync}
             className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${
               autoSync ? '' : 'bg-zinc-700'
@@ -77,9 +79,9 @@ export function ClipboardModule({
       {/* Latest Synced Item */}
       <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/90 p-3.5 space-y-2.5">
         <div className="flex items-center justify-between text-[11px] text-[#71717A]">
-          <span>Último conteúdo sincronizado</span>
+          <span>{t.clipboard.lastSynced}</span>
           <span className={`font-mono ${hasContent ? 'text-emerald-400' : 'text-[#71717A]'}`}>
-            {hasContent ? 'Sincronizado agora' : 'Em espera'}
+            {hasContent ? t.clipboard.syncedNow : t.clipboard.standby}
           </span>
         </div>
 
@@ -89,7 +91,7 @@ export function ClipboardModule({
           </p>
         ) : (
           <p className="text-xs text-[#71717A] italic bg-[#121216] rounded-lg p-2.5 border border-zinc-800/70">
-            Área de transferência vazia
+            {t.clipboard.empty}
           </p>
         )}
 
@@ -103,12 +105,12 @@ export function ClipboardModule({
             {justCopied ? (
               <>
                 <Check className="w-4 h-4 text-emerald-400" />
-                <span className="text-emerald-400">Copiado!</span>
+                <span className="text-emerald-400">{t.clipboard.copied}</span>
               </>
             ) : (
               <>
                 <ClipboardCopy className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
-                <span>Copiar</span>
+                <span>{t.clipboard.copy}</span>
               </>
             )}
           </button>
@@ -124,7 +126,7 @@ export function ClipboardModule({
             }}
           >
             <RefreshCw className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-            <span>Enviar Área de Transferência Agora</span>
+            <span>{t.clipboard.pushNow}</span>
           </button>
         </div>
       </div>
@@ -135,8 +137,8 @@ export function ClipboardModule({
           type="text"
           value={draftText}
           onChange={(e) => setDraftText(e.target.value)}
-          placeholder="Colar ou digitar novo texto para enviar..."
-          aria-label="Texto para enviar para área de transferência remota"
+          placeholder={t.clipboard.inputPlaceholder}
+          aria-label={t.clipboard.inputAria}
           className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
         />
         <button
@@ -145,7 +147,7 @@ export function ClipboardModule({
           className="h-10 px-3.5 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] disabled:opacity-45 border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:cursor-not-allowed"
         >
           <ClipboardPaste className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-          <span>Enviar</span>
+          <span>{t.common.send}</span>
         </button>
       </form>
     </section>

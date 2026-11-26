@@ -1,17 +1,20 @@
 import {
   BatteryCharging,
   BatteryMedium,
+  Globe,
   Laptop,
   Monitor,
   QrCode,
   Radar,
   RefreshCw,
+  Settings2,
   Smartphone,
   Tablet,
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type {Device, DeviceKind, HostMachineInfo} from '../types/connect';
+import {useI18n} from '../i18n';
+import type {Device, HostMachineInfo} from '../types/connect';
 import {Pad2PSConnectLogo} from './Pad2PSConnectLogo';
 
 interface SidebarProps {
@@ -23,19 +26,14 @@ interface SidebarProps {
   onScanDevices: () => void;
   onRequestPairing: (device: Device) => void;
   onOpenQrPairing: () => void;
+  onOpenGeneralSettings: () => void;
 }
 
-function getDeviceIcon(kind: DeviceKind) {
-  switch (kind) {
-    case 'phone':
-      return Smartphone;
-    case 'tablet':
-      return Tablet;
-    case 'laptop':
-      return Laptop;
-    default:
-      return Monitor;
+function getDeviceIcon(device: Device) {
+  if (device.deviceType === 'mobile') {
+    return device.kind === 'tablet' ? Tablet : Smartphone;
   }
+  return device.kind === 'laptop' ? Laptop : Monitor;
 }
 
 export function Sidebar({
@@ -47,19 +45,48 @@ export function Sidebar({
   onScanDevices,
   onRequestPairing,
   onOpenQrPairing,
+  onOpenGeneralSettings,
 }: SidebarProps) {
+  const {locale, setLocale, t} = useI18n();
   const connected = devices.filter((d) => d.state === 'connected');
   const available = devices.filter((d) => d.state === 'available');
   const offline = devices.filter((d) => d.state === 'offline');
 
+  const hostName = hostInfo.customName || t.brand.hostDefaultName;
+  const hostPlatform = t.brand.platforms[hostInfo.platformKey];
+  const hostNetwork = hostInfo.online ? t.brand.networkActive : t.brand.networkOffline;
+
   return (
     <aside
-      aria-label="Dispositivos na rede local"
+      aria-label={t.devices.sidebarAria}
       className="w-[300px] xl:w-[320px] shrink-0 h-full bg-[#0D0D11]/95 border-r border-zinc-800/80 flex flex-col"
     >
-      {/* Brand Header */}
-      <div className="px-5 pt-5 pb-4 border-b border-zinc-800/70">
+      {/* Brand Header + Quick Language / Settings Controls */}
+      <div className="px-4 pt-4 pb-3.5 border-b border-zinc-800/70 flex items-center justify-between gap-2">
         <Pad2PSConnectLogo />
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setLocale(locale === 'pt-BR' ? 'en-US' : 'pt-BR')}
+            title={t.settings.languageLabel}
+            aria-label={t.settings.languageLabel}
+            className="h-8 px-2 rounded-lg bg-[#15151C] hover:bg-[#1E1E28] border border-zinc-800 text-[10px] font-mono font-semibold text-[#D4D4D8] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <Globe className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
+            <span>{locale === 'pt-BR' ? 'PT' : 'EN'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenGeneralSettings}
+            title={t.settings.openAria}
+            aria-label={t.settings.openAria}
+            className="w-8 h-8 rounded-lg bg-[#15151C] hover:bg-[#1E1E28] border border-zinc-800 text-[#A1A1AA] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <Settings2 className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
+          </button>
+        </div>
       </div>
 
       {/* Local Machine Network Card (Zero fake hardware) */}
@@ -82,11 +109,9 @@ export function Sidebar({
               </span>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#FAFAFA] truncate">
-                  {hostInfo.hostname} · {hostInfo.platformLabel}
+                  {hostName} · {hostPlatform}
                 </p>
-                <p className="text-[11px] text-[#A1A1AA] truncate">
-                  {hostInfo.networkLabel}
-                </p>
+                <p className="text-[11px] text-[#A1A1AA] truncate">{hostNetwork}</p>
               </div>
             </div>
             <span
@@ -99,9 +124,9 @@ export function Sidebar({
           </div>
 
           <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-800/80">
-            <span className="text-[#71717A]">Endereço LAN</span>
+            <span className="text-[#71717A]">{t.brand.lanAddress}</span>
             <span className="font-mono text-[#D4D4D8] tabular-nums">
-              {hostInfo.localIpLabel}
+              {t.brand.waitingNetwork}
             </span>
           </div>
 
@@ -120,12 +145,12 @@ export function Sidebar({
               {isScanning ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--accent-color)'}} />
-                  <span>Buscando...</span>
+                  <span>{t.devices.searching}</span>
                 </>
               ) : (
                 <>
                   <Radar className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-                  <span>Buscar Dispositivos</span>
+                  <span>{t.devices.searchDevices}</span>
                 </>
               )}
             </button>
@@ -133,8 +158,8 @@ export function Sidebar({
             <button
               type="button"
               onClick={onOpenQrPairing}
-              title="Parear via QR Code"
-              aria-label="Parear via QR Code"
+              title={t.devices.pairQr}
+              aria-label={t.devices.pairQr}
               className="w-10 h-10 rounded-lg bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-[#FAFAFA] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
               <QrCode className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
@@ -146,9 +171,15 @@ export function Sidebar({
       {/* Categorized Devices List or Empty State */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         <div className="px-2 flex items-center justify-between text-[11px] font-mono text-[#71717A] tabular-nums">
-          <span>Conectados: {connected.length}</span>
-          <span>Disp.: {available.length}</span>
-          <span>Pareados: {offline.length}</span>
+          <span>
+            {t.devices.connectedCount}: {connected.length}
+          </span>
+          <span>
+            {t.devices.availableCount}: {available.length}
+          </span>
+          <span>
+            {t.devices.pairedCount}: {offline.length}
+          </span>
         </div>
 
         {devices.length === 0 ? (
@@ -164,12 +195,8 @@ export function Sidebar({
             </div>
 
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-[#FAFAFA]">
-                Nenhum dispositivo encontrado na rede local
-              </p>
-              <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
-                Certifique-se de que ambos os aparelhos estão conectados no mesmo Wi-Fi.
-              </p>
+              <p className="text-xs font-semibold text-[#FAFAFA]">{t.devices.emptyTitle}</p>
+              <p className="text-[11px] text-[#A1A1AA] leading-relaxed">{t.devices.emptyDesc}</p>
             </div>
 
             <div className="space-y-2 pt-1">
@@ -181,7 +208,7 @@ export function Sidebar({
                 style={{backgroundColor: 'var(--accent-color)'}}
               >
                 <Radar className="w-3.5 h-3.5" />
-                <span>{isScanning ? 'Buscando na rede...' : 'Buscar Dispositivos'}</span>
+                <span>{isScanning ? t.devices.searchingNetwork : t.devices.searchDevices}</span>
               </button>
 
               <button
@@ -190,22 +217,22 @@ export function Sidebar({
                 className="w-full h-9 rounded-lg bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-xs font-medium text-[#D4D4D8] hover:text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <QrCode className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-                <span>Parear via QR Code</span>
+                <span>{t.devices.pairQr}</span>
               </button>
             </div>
           </div>
         ) : (
           <>
             {connected.length > 0 && (
-              <section aria-label="Dispositivos conectados">
+              <section aria-label={t.devices.connectedSection}>
                 <div className="px-2 mb-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                    Conectados ({connected.length})
+                    {t.devices.connectedSection} ({connected.length})
                   </span>
                 </div>
                 <div className="space-y-1.5">
                   {connected.map((device) => {
-                    const Icon = getDeviceIcon(device.kind);
+                    const Icon = getDeviceIcon(device);
                     const isSelected = device.id === selectedDeviceId;
                     return (
                       <button
@@ -240,7 +267,10 @@ export function Sidebar({
                                 {device.name}
                               </p>
                               <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums truncate">
-                                {device.ip}
+                                {device.deviceType === 'mobile'
+                                  ? t.devices.typeMobile
+                                  : t.devices.typePc}{' '}
+                                · {device.ip}
                                 {device.latencyMs !== undefined ? ` · ${device.latencyMs}ms` : ''}
                               </p>
                             </div>
@@ -265,15 +295,15 @@ export function Sidebar({
             )}
 
             {available.length > 0 && (
-              <section aria-label="Dispositivos disponíveis na rede">
+              <section aria-label={t.devices.availableSection}>
                 <div className="px-2 mb-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                    Disponíveis na Rede ({available.length})
+                    {t.devices.availableSection} ({available.length})
                   </span>
                 </div>
                 <div className="space-y-1.5">
                   {available.map((device) => {
-                    const Icon = getDeviceIcon(device.kind);
+                    const Icon = getDeviceIcon(device);
                     const isSelected = device.id === selectedDeviceId;
                     return (
                       <div
@@ -307,7 +337,10 @@ export function Sidebar({
                               {device.name}
                             </p>
                             <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums truncate">
-                              {device.ip} · Aguardando par
+                              {device.deviceType === 'mobile'
+                                ? t.devices.typeMobile
+                                : t.devices.typePc}{' '}
+                              · {device.ip} · {t.devices.awaitingPair}
                             </p>
                           </div>
                         </div>
@@ -319,7 +352,7 @@ export function Sidebar({
                           }}
                           className="mt-2.5 w-full h-9 rounded-lg text-xs font-medium text-[#FAFAFA] bg-[#1C1C24] hover:bg-[#24242F] border border-zinc-700/80 transition-colors cursor-pointer"
                         >
-                          Solicitar Pareamento
+                          {t.devices.requestPairing}
                         </button>
                       </div>
                     );
@@ -329,15 +362,15 @@ export function Sidebar({
             )}
 
             {offline.length > 0 && (
-              <section aria-label="Dispositivos pareados offline">
+              <section aria-label={t.devices.offlineSection}>
                 <div className="px-2 mb-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                    Pareados · Offline ({offline.length})
+                    {t.devices.offlineSection} ({offline.length})
                   </span>
                 </div>
                 <div className="space-y-1.5">
                   {offline.map((device) => {
-                    const Icon = getDeviceIcon(device.kind);
+                    const Icon = getDeviceIcon(device);
                     const isSelected = device.id === selectedDeviceId;
                     return (
                       <button
@@ -364,7 +397,8 @@ export function Sidebar({
                               {device.name}
                             </p>
                             <p className="text-[11px] text-[#71717A] truncate">
-                              Offline{device.lastSeen ? ` · ${device.lastSeen}` : ''}
+                              {t.devices.offlineShort}
+                              {device.lastSeen ? ` · ${device.lastSeen}` : ''}
                             </p>
                           </div>
                         </div>

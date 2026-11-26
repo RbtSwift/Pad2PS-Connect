@@ -1,5 +1,7 @@
 import {Camera, CheckCircle2, KeyRound, QrCode, ShieldCheck, X} from 'lucide-react';
+import {QRCodeSVG} from 'qrcode.react';
 import {useEffect, useMemo, useState} from 'react';
+import {useI18n} from '../i18n';
 import type {Device, HostMachineInfo} from '../types/connect';
 
 export type PairingModalMode = 'code' | 'qr' | 'scan';
@@ -16,54 +18,6 @@ interface PairingModalProps {
   onClose: () => void;
 }
 
-const QR_SIZE = 21;
-
-function isFinderCell(r: number, c: number): boolean {
-  const inTopLeft = r < 7 && c < 7;
-  const inTopRight = r < 7 && c >= QR_SIZE - 7;
-  const inBottomLeft = r >= QR_SIZE - 7 && c < 7;
-  return inTopLeft || inTopRight || inBottomLeft;
-}
-
-function isFinderFilled(r: number, c: number): boolean {
-  const lr = r < 7 ? r : r - (QR_SIZE - 7);
-  const lc = c < 7 ? c : c - (QR_SIZE - 7);
-  if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return true;
-  if (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4) return true;
-  return false;
-}
-
-function buildQrMatrix(seedText: string): boolean[][] {
-  let hash = 2166136261;
-  for (let i = 0; i < seedText.length; i++) {
-    hash ^= seedText.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  const matrix: boolean[][] = [];
-  for (let r = 0; r < QR_SIZE; r++) {
-    const row: boolean[] = [];
-    for (let c = 0; c < QR_SIZE; c++) {
-      if (isFinderCell(r, c)) {
-        row.push(isFinderFilled(r, c));
-      } else if (
-        (r === 7 && (c < 8 || c >= QR_SIZE - 8)) ||
-        (c === 7 && (r < 8 || r >= QR_SIZE - 8))
-      ) {
-        row.push(false);
-      } else if (r === 6 || c === 6) {
-        row.push((r + c) % 2 === 0);
-      } else {
-        hash ^= (r * 31 + c * 17) & 0xff;
-        hash = Math.imul(hash, 16777619);
-        row.push((hash >>> 28) % 2 === 0);
-      }
-    }
-    matrix.push(row);
-  }
-  return matrix;
-}
-
 export function PairingModal({
   isOpen,
   device,
@@ -75,6 +29,7 @@ export function PairingModal({
   onReject,
   onClose,
 }: PairingModalProps) {
+  const {t, fmt} = useI18n();
   const [mode, setMode] = useState<PairingModalMode>(initialMode);
 
   useEffect(() => {
@@ -93,13 +48,21 @@ export function PairingModal({
   }, [isOpen, onClose]);
 
   const activeCode = device?.pairingCode ?? sessionCode;
-  const activeTitle = device?.name ?? hostInfo.hostname;
-  const activeSubtitle = device?.os ?? `${hostInfo.platformLabel} · Sessão Local`;
-  const activeIp = device?.ip ?? hostInfo.localIpLabel;
+  const localHostName = hostInfo.customName || t.brand.hostDefaultName;
+  const localPlatformName = t.brand.platforms[hostInfo.platformKey];
+  const activeTitle = device?.name ?? localHostName;
+  const activeSubtitle =
+    device?.os ?? fmt(t.pairing.localSessionSubtitle, {platform: localPlatformName});
+  const activeIp = device?.ip ?? t.brand.waitingNetwork;
 
-  const qrMatrix = useMemo(() => {
-    return buildQrMatrix(`${device?.id ?? 'local'}-${activeIp}-${activeCode}`);
-  }, [device?.id, activeIp, activeCode]);
+  const qrPayloadJson = useMemo(() => {
+    return JSON.stringify({
+      app: 'Pad2PS-Connect',
+      deviceName: device?.name ?? localHostName,
+      deviceType: device?.deviceType ?? hostInfo.deviceType,
+      pin: activeCode.replace(/\s+/g, ''),
+    });
+  }, [device?.name, device?.deviceType, localHostName, hostInfo.deviceType, activeCode]);
 
   if (!isOpen) {
     return null;
@@ -134,12 +97,10 @@ export function PairingModal({
                 id="pairing-modal-title"
                 className="font-display font-bold text-lg text-[#FAFAFA]"
               >
-                Pareamento Seguro LAN
+                {t.pairing.title}
               </h3>
               <p className="text-xs text-[#A1A1AA]">
-                {device
-                  ? 'Confirme se o código coincide no outro dispositivo'
-                  : 'Use o QR Code ou o código da sessão na mesma rede Wi-Fi'}
+                {device ? t.pairing.confirmCodeDesc : t.pairing.qrSessionDesc}
               </p>
             </div>
           </div>
@@ -147,7 +108,7 @@ export function PairingModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar modal"
+            aria-label={t.pairing.closeModalAria}
             className="w-9 h-9 rounded-lg bg-[#1A1A22] hover:bg-[#24242F] text-[#A1A1AA] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -157,7 +118,7 @@ export function PairingModal({
         {/* Mode Switcher */}
         <div
           role="tablist"
-          aria-label="Método de pareamento"
+          aria-label={t.pairing.methodTablistAria}
           className={`grid ${canScanQr ? 'grid-cols-3' : 'grid-cols-2'} gap-1 rounded-xl bg-[#0B0B0F] border border-zinc-800 p-1`}
         >
           <button
@@ -170,7 +131,7 @@ export function PairingModal({
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>Código 6 Dígitos</span>
+            <span>{t.pairing.tabCode}</span>
           </button>
 
           <button
@@ -183,7 +144,7 @@ export function PairingModal({
             }`}
           >
             <QrCode className="w-3.5 h-3.5" />
-            <span>QR Code</span>
+            <span>{t.pairing.tabQr}</span>
           </button>
 
           {canScanQr && (
@@ -197,7 +158,7 @@ export function PairingModal({
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>Escanear</span>
+              <span>{t.pairing.tabScan}</span>
             </button>
           )}
         </div>
@@ -216,7 +177,7 @@ export function PairingModal({
         {mode === 'code' && (
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800 p-4 text-center space-y-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-              Código de Verificação (6 dígitos)
+              {t.pairing.verificationCodeLabel}
             </p>
             <p
               className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.22em] tabular-nums neon-text-accent"
@@ -227,9 +188,7 @@ export function PairingModal({
             <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-center gap-2 text-[11px] text-[#A1A1AA]">
               <KeyRound className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--accent-color)'}} />
               <span className="font-mono truncate">
-                {device
-                  ? `SHA-256: ${device.fingerprint}`
-                  : 'Aguardando solicitação do outro aparelho na rede local'}
+                {device ? `SHA-256: ${device.fingerprint}` : t.pairing.awaitingPeerHint}
               </span>
             </div>
           </div>
@@ -237,36 +196,27 @@ export function PairingModal({
 
         {mode === 'qr' && (
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800 p-4 flex flex-col items-center gap-3">
-            <div className="p-3 rounded-xl bg-white shadow-inner">
-              <svg
-                viewBox={`0 0 ${QR_SIZE} ${QR_SIZE}`}
-                className="w-40 h-40"
-                role="img"
-                aria-label="QR Code de pareamento local"
-              >
-                {qrMatrix.map((row, rIdx) =>
-                  row.map((filled, cIdx) =>
-                    filled ? (
-                      <rect
-                        key={`${rIdx}-${cIdx}`}
-                        x={cIdx}
-                        y={rIdx}
-                        width={0.92}
-                        height={0.92}
-                        rx={0.18}
-                        fill="#09090B"
-                      />
-                    ) : null
-                  )
-                )}
-              </svg>
+            <div
+              className="p-3 rounded-xl bg-white shadow-inner"
+              role="img"
+              aria-label={t.pairing.qrAriaLabel}
+            >
+              <QRCodeSVG
+                value={qrPayloadJson}
+                size={168}
+                bgColor="#FFFFFF"
+                fgColor="#09090B"
+                level="M"
+                includeMargin={false}
+              />
             </div>
-            <div className="text-center space-y-0.5">
-              <p className="text-xs font-medium text-[#FAFAFA]">
-                Aponte a câmera do outro dispositivo para parear
+            <div className="text-center space-y-1 w-full">
+              <p className="text-xs font-medium text-[#FAFAFA]">{t.pairing.qrHint}</p>
+              <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums">
+                {t.pairing.sessionCodeLabel} {activeCode}
               </p>
-              <p className="text-[11px] font-mono text-[#71717A] tabular-nums">
-                Código da sessão: {activeCode}
+              <p className="text-[10px] font-mono text-[#71717A] truncate bg-[#121216] border border-zinc-800/80 rounded-lg px-2.5 py-1">
+                {qrPayloadJson}
               </p>
             </div>
           </div>
@@ -292,8 +242,8 @@ export function PairingModal({
             </div>
             <p className="text-xs text-[#A1A1AA] text-center">
               {device
-                ? `Lendo QR Code para ${device.name}...`
-                : 'Aguardando câmera / leitor nativo no aplicativo Android (Capacitor).'}
+                ? fmt(t.pairing.scanActiveDesc, {name: device.name})
+                : t.pairing.scanIdleDesc}
             </p>
           </div>
         )}
@@ -303,9 +253,9 @@ export function PairingModal({
             <button
               type="button"
               onClick={() => onReject(device)}
-              className="h-11 rounded-xl bg-[#1A1A22] hover:bg-[#24242E] border border-zinc-700/80 text-sm font-medium text-[#D4D4D8] hover:text-white transition-colors cursor-pointer"
+              className="h-11 rounded-xl bg-[#1A1A22] hover:bg-[#24242F] border border-zinc-700/80 text-sm font-medium text-[#D4D4D8] hover:text-white transition-colors cursor-pointer"
             >
-              Recusar
+              {t.pairing.reject}
             </button>
             <button
               type="button"
@@ -314,16 +264,16 @@ export function PairingModal({
               style={{backgroundColor: 'var(--accent-color)'}}
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Aceitar Pareamento</span>
+              <span>{t.pairing.accept}</span>
             </button>
           </div>
         ) : (
           <button
             type="button"
             onClick={onClose}
-            className="w-full h-11 rounded-xl bg-[#1A1A22] hover:bg-[#24242E] border border-zinc-700/80 text-sm font-medium text-[#FAFAFA] transition-colors cursor-pointer"
+            className="w-full h-11 rounded-xl bg-[#1A1A22] hover:bg-[#24242F] border border-zinc-700/80 text-sm font-medium text-[#FAFAFA] transition-colors cursor-pointer"
           >
-            Fechar
+            {t.common.close}
           </button>
         )}
       </div>

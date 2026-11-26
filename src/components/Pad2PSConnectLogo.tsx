@@ -1,3 +1,5 @@
+import {useI18n} from '../i18n';
+
 interface Pad2PSIconProps {
   className?: string;
   accentColor?: string;
@@ -109,6 +111,8 @@ interface Pad2PSConnectLogoProps {
 }
 
 export function Pad2PSConnectLogo({compact = false}: Pad2PSConnectLogoProps) {
+  const {t} = useI18n();
+
   return (
     <div className="group inline-flex items-center gap-2.5 min-w-0 select-none">
       <div
@@ -152,7 +156,7 @@ export function Pad2PSConnectLogo({compact = false}: Pad2PSConnectLogoProps) {
 
         {!compact && (
           <p className="text-[11px] text-[#A1A1AA] truncate mt-0.5">
-            Integração Local Wi-Fi / LAN
+            {t.brand.subtitle}
           </p>
         )}
       </div>

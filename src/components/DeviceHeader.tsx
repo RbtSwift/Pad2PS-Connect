@@ -16,7 +16,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import type {Device, DeviceKind} from '../types/connect';
+import {useI18n} from '../i18n';
+import type {Device} from '../types/connect';
 
 interface DeviceHeaderProps {
   device: Device | null;
@@ -32,17 +33,11 @@ interface DeviceHeaderProps {
   onUnpair: (device: Device) => void;
 }
 
-function getDeviceIcon(kind: DeviceKind) {
-  switch (kind) {
-    case 'phone':
-      return Smartphone;
-    case 'tablet':
-      return Tablet;
-    case 'laptop':
-      return Laptop;
-    default:
-      return Monitor;
+function getDeviceIcon(device: Device) {
+  if (device.deviceType === 'mobile') {
+    return device.kind === 'tablet' ? Tablet : Smartphone;
   }
+  return device.kind === 'laptop' ? Laptop : Monitor;
 }
 
 export function DeviceHeader({
@@ -58,6 +53,7 @@ export function DeviceHeader({
   onOpenPluginSettings,
   onUnpair,
 }: DeviceHeaderProps) {
+  const {t} = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -92,10 +88,10 @@ export function DeviceHeader({
           </div>
           <div className="min-w-0 space-y-1">
             <h2 className="font-display font-bold text-base sm:text-lg text-[#FAFAFA] truncate">
-              Nenhum dispositivo conectado
+              {t.devices.noneConnectedTitle}
             </h2>
             <p className="text-xs text-[#A1A1AA] leading-relaxed">
-              Busque aparelhos na mesma rede Wi-Fi ou pareie via QR Code para começar.
+              {t.devices.noneConnectedDesc}
             </p>
           </div>
         </div>
@@ -109,7 +105,7 @@ export function DeviceHeader({
             style={{backgroundColor: 'var(--accent-color)'}}
           >
             <Radar className="w-4 h-4 shrink-0" />
-            <span>{isScanning ? 'Buscando...' : 'Buscar Dispositivos'}</span>
+            <span>{isScanning ? t.devices.searching : t.devices.searchDevices}</span>
           </button>
 
           <button
@@ -118,7 +114,7 @@ export function DeviceHeader({
             className="h-10 px-3.5 rounded-xl bg-[#1A1A22] hover:bg-[#22222D] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
           >
             <QrCode className="w-4 h-4 shrink-0" style={{color: 'var(--accent-color)'}} />
-            <span>{compact ? 'Escanear QR' : 'Parear via QR Code'}</span>
+            <span>{compact ? t.devices.scanQr : t.devices.pairQr}</span>
           </button>
 
           {!compact && (
@@ -129,7 +125,7 @@ export function DeviceHeader({
             >
               <SlidersHorizontal className="w-4 h-4 shrink-0" style={{color: 'var(--accent-color)'}} />
               <span>
-                Módulos ({activePluginsCount}/{totalPluginsCount})
+                {t.devices.settingsButton} ({activePluginsCount}/{totalPluginsCount})
               </span>
             </button>
           )}
@@ -138,7 +134,7 @@ export function DeviceHeader({
     );
   }
 
-  const Icon = getDeviceIcon(device.kind);
+  const Icon = getDeviceIcon(device);
   const isConnected = device.state === 'connected';
   const isAvailable = device.state === 'available';
 
@@ -186,14 +182,18 @@ export function DeviceHeader({
               }`}
             >
               {isConnected
-                ? 'Conectado'
+                ? t.devices.connected
                 : isAvailable
-                ? 'Disponível na rede'
-                : 'Pareado (Offline)'}
+                ? t.devices.available
+                : t.devices.offline}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#A1A1AA]">
+            <span>{device.deviceType === 'mobile' ? t.devices.typeMobile : t.devices.typePc}</span>
+            <span aria-hidden="true" className="text-zinc-600">
+              ·
+            </span>
             <span className="truncate">{device.os}</span>
             <span aria-hidden="true" className="text-zinc-600">
               ·
@@ -212,7 +212,7 @@ export function DeviceHeader({
                     <BatteryMedium className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span>
-                    {device.battery}%{device.charging ? ' (Carregando)' : ''}
+                    {device.battery}%{device.charging ? ` (${t.devices.charging})` : ''}
                   </span>
                 </span>
               </>
@@ -243,7 +243,7 @@ export function DeviceHeader({
               className="h-10 px-3.5 rounded-xl bg-[#1A1A22] hover:bg-[#22222D] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
             >
               <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Enviar Ping</span>
+              <span>{t.devices.ping}</span>
             </button>
 
             <button
@@ -256,7 +256,7 @@ export function DeviceHeader({
               }}
             >
               <BellRing className="w-4 h-4 shrink-0" style={{color: 'var(--accent-color)'}} />
-              <span>{compact ? 'Alarme' : 'Tocar Alarme'}</span>
+              <span>{compact ? t.devices.alarmShort : t.devices.alarm}</span>
             </button>
 
             {!compact && (
@@ -267,7 +267,7 @@ export function DeviceHeader({
               >
                 <SlidersHorizontal className="w-4 h-4 shrink-0" style={{color: 'var(--accent-color)'}} />
                 <span>
-                  Módulos ({activePluginsCount}/{totalPluginsCount})
+                  {t.devices.modulesSummary} ({activePluginsCount}/{totalPluginsCount})
                 </span>
               </button>
             )}
@@ -281,7 +281,7 @@ export function DeviceHeader({
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-expanded={menuOpen}
               aria-haspopup="menu"
-              aria-label="Mais opções do dispositivo"
+              aria-label={t.devices.moreOptions}
               className="w-10 h-10 rounded-xl bg-[#1A1A22] hover:bg-[#22222D] border border-zinc-700/80 text-[#A1A1AA] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <MoreVertical className="w-4 h-4" />
@@ -302,7 +302,7 @@ export function DeviceHeader({
                   className="w-full px-3 py-2.5 rounded-lg text-left text-xs text-red-400 hover:bg-red-500/10 flex items-center gap-2.5 cursor-pointer"
                 >
                   <Unlink className="w-3.5 h-3.5" />
-                  <span>Desparear Dispositivo</span>
+                  <span>{t.devices.unpairDevice}</span>
                 </button>
               </div>
             )}

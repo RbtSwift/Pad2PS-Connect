@@ -12,6 +12,7 @@ import {
   Package,
 } from 'lucide-react';
 import {useMemo, useState} from 'react';
+import {useI18n} from '../i18n';
 import type {RemoteFsEntry} from '../types/connect';
 
 interface FileBrowserModuleProps {
@@ -42,6 +43,7 @@ export function FileBrowserModule({
   entries = [],
   onDownloadRemoteFile,
 }: FileBrowserModuleProps) {
+  const {t, fmt} = useI18n();
   const [pathStack, setPathStack] = useState<string[]>([]);
 
   const currentEntries = useMemo(() => {
@@ -65,12 +67,12 @@ export function FileBrowserModule({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Navegação Remota (SFTP)
+            {t.fileBrowser.title}
           </h3>
           <p className="text-xs text-[#A1A1AA] truncate">
             {deviceName
-              ? `Armazenamento remoto de ${deviceName}`
-              : 'Armazenamento remoto via SFTP local'}
+              ? fmt(t.fileBrowser.subtitleConnected, {name: deviceName})
+              : t.fileBrowser.subtitleIdle}
           </p>
         </div>
 
@@ -80,19 +82,15 @@ export function FileBrowserModule({
           }`}
         >
           <HardDrive className="w-3.5 h-3.5" />
-          <span>{isMounted ? 'SFTP Montado' : 'Aguardando conexão'}</span>
+          <span>{isMounted ? t.fileBrowser.mounted : t.fileBrowser.awaiting}</span>
         </span>
       </div>
 
       {!isConnected || entries.length === 0 ? (
         <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-6 text-center space-y-2">
           <FolderSearch className="w-6 h-6 mx-auto text-[#71717A]" />
-          <p className="text-xs font-medium text-[#D4D4D8]">
-            Conecte um dispositivo pareado para navegar pelos arquivos
-          </p>
-          <p className="text-[11px] text-[#71717A]">
-            Os diretórios remotos aparecerão aqui assim que o túnel SFTP local for estabelecido.
-          </p>
+          <p className="text-xs font-medium text-[#D4D4D8]">{t.fileBrowser.emptyTitle}</p>
+          <p className="text-[11px] text-[#71717A]">{t.fileBrowser.emptyDesc}</p>
         </div>
       ) : (
         <>
@@ -102,7 +100,7 @@ export function FileBrowserModule({
               type="button"
               disabled={pathStack.length === 0}
               onClick={() => setPathStack((prev) => prev.slice(0, -1))}
-              aria-label="Voltar para pasta anterior"
+              aria-label={t.fileBrowser.backAria}
               className="w-8 h-8 rounded-lg bg-[#16161E] hover:bg-[#22222C] disabled:opacity-35 text-[#FAFAFA] flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -140,7 +138,7 @@ export function FileBrowserModule({
           <div className="space-y-2 max-h-[250px] overflow-y-auto pr-1">
             {currentEntries.length === 0 ? (
               <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-5 text-center">
-                <p className="text-xs text-[#71717A]">Pasta vazia</p>
+                <p className="text-xs text-[#71717A]">{t.fileBrowser.folderEmpty}</p>
               </div>
             ) : (
               currentEntries.map((entry) => {
@@ -167,7 +165,10 @@ export function FileBrowserModule({
                             {entry.name}
                           </p>
                           <p className="text-[11px] text-[#71717A] tabular-nums">
-                            Pasta · {entry.children?.length ?? 0} itens · {entry.modifiedAt}
+                            {fmt(t.fileBrowser.folderMeta, {
+                              count: entry.children?.length ?? 0,
+                              date: entry.modifiedAt,
+                            })}
                           </p>
                         </div>
                       </div>
@@ -202,7 +203,7 @@ export function FileBrowserModule({
                       className="h-9 px-3 rounded-lg bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-                      <span>Baixar</span>
+                      <span>{t.fileBrowser.download}</span>
                     </button>
                   </div>
                 );

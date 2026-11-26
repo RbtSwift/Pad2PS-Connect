@@ -1,16 +1,20 @@
 import {
+  Globe,
   Laptop,
   Monitor,
   QrCode,
   Radar,
   RefreshCw,
-  SlidersHorizontal,
+  Settings2,
+  Smartphone,
+  Tablet,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import {AutomationsModule} from '../components/AutomationsModule';
 import {ClipboardModule} from '../components/ClipboardModule';
 import {DeviceHeader} from '../components/DeviceHeader';
+import {DeviceSpecsModule} from '../components/DeviceSpecsModule';
 import {FileBrowserModule} from '../components/FileBrowserModule';
 import {FileTransferModule} from '../components/FileTransferModule';
 import {MediaControlModule} from '../components/MediaControlModule';
@@ -21,9 +25,13 @@ import {PresentationModule} from '../components/PresentationModule';
 import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
 import {TouchpadModule} from '../components/TouchpadModule';
+import {useI18n} from '../i18n';
 import type {
+  AutomationActionKey,
   AutomationRule,
+  AutomationTriggerKey,
   Device,
+  DeviceSpecs,
   HostMachineInfo,
   MediaTrackState,
   MobileTab,
@@ -32,6 +40,7 @@ import type {
   RemoteCommand,
   RemoteFsEntry,
   SmsConversation,
+  ToastMessage,
   TransferFileType,
   TransferItem,
 } from '../types/connect';
@@ -54,6 +63,8 @@ interface MobileLayoutProps {
   incomingCallActive: boolean;
   commands: RemoteCommand[];
   remoteFiles: RemoteFsEntry[];
+  localSpecs: DeviceSpecs;
+  remoteSpecs: DeviceSpecs | null;
   onChangeTab: (tab: MobileTab) => void;
   onSelectDevice: (id: string) => void;
   onScanDevices: () => void;
@@ -61,6 +72,7 @@ interface MobileLayoutProps {
   onOpenScanQr: () => void;
   onPing: (device: Device) => void;
   onFindDevice: (device: Device) => void;
+  onOpenGeneralSettings: () => void;
   onOpenPluginSettings: () => void;
   onUnpair: (device: Device) => void;
   onSendFiles: (files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>) => void;
@@ -84,18 +96,23 @@ interface MobileLayoutProps {
   onSendSms: (conversationId: string, text: string) => void;
   onStartNewSms: (recipient: string, text: string) => string;
   onToggleRule: (id: string) => void;
-  onAddRule: (
-    triggerKey: string,
-    triggerLabel: string,
-    actionKey: string,
-    actionLabel: string
-  ) => void;
+  onAddRule: (triggerKey: AutomationTriggerKey, actionKey: AutomationActionKey) => void;
   onDeleteRule: (id: string) => void;
   onTestRule: (rule: AutomationRule) => void;
   onExecuteCommand: (cmd: RemoteCommand) => void;
   onAddCommand: (name: string, command: string) => void;
+  onDeleteCommand: (id: string) => void;
   onSlideChange: (slide: number) => void;
   onDownloadRemoteFile: (entry: RemoteFsEntry, fullPath: string) => void;
+  onRefreshSpecs: (scope: 'local' | 'remote') => void;
+  onNotify: (title: string, detail?: string, tone?: ToastMessage['tone']) => void;
+}
+
+function getDeviceIcon(device: Device) {
+  if (device.deviceType === 'mobile') {
+    return device.kind === 'tablet' ? Tablet : Smartphone;
+  }
+  return device.kind === 'laptop' ? Laptop : Monitor;
 }
 
 export function MobileLayout({
@@ -116,6 +133,8 @@ export function MobileLayout({
   incomingCallActive,
   commands,
   remoteFiles,
+  localSpecs,
+  remoteSpecs,
   onChangeTab,
   onSelectDevice,
   onScanDevices,
@@ -123,6 +142,7 @@ export function MobileLayout({
   onOpenScanQr,
   onPing,
   onFindDevice,
+  onOpenGeneralSettings,
   onOpenPluginSettings,
   onUnpair,
   onSendFiles,
@@ -151,14 +171,23 @@ export function MobileLayout({
   onTestRule,
   onExecuteCommand,
   onAddCommand,
+  onDeleteCommand,
   onSlideChange,
   onDownloadRemoteFile,
+  onRefreshSpecs,
+  onNotify,
 }: MobileLayoutProps) {
+  const {locale, setLocale, t} = useI18n();
   const activePluginsCount = Object.values(enabledPlugins).filter(Boolean).length;
   const totalPluginsCount = Object.keys(enabledPlugins).length;
   const isConnected = selectedDevice?.state === 'connected';
+  const isRemoteMobile = selectedDevice?.deviceType === 'mobile';
   const showModules = selectedDevice === null || isConnected;
   const deviceName = selectedDevice?.name ?? null;
+
+  const hostName = hostInfo.customName || t.brand.hostDefaultName;
+  const hostPlatform = t.brand.platforms[hostInfo.platformKey];
+  const hostNetwork = hostInfo.online ? t.brand.networkActive : t.brand.networkOffline;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#09090B] cyber-grid-bg overflow-hidden">
@@ -166,7 +195,7 @@ export function MobileLayout({
       <header className="shrink-0 bg-[#0D0D12]/95 border-b border-zinc-800/80 px-4 py-3 flex items-center justify-between gap-2">
         <Pad2PSConnectLogo compact />
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#D4D4D8] bg-[#14141B] border border-zinc-800 rounded-lg px-2 py-1 tabular-nums">
             <span
               className={`w-2 h-2 rounded-full ${
@@ -177,19 +206,30 @@ export function MobileLayout({
                   : 'bg-zinc-500'
               }`}
             />
-            <span className="max-w-[110px] truncate">
-              {selectedDevice?.name ?? 'Sem conexão'}
+            <span className="max-w-[92px] truncate">
+              {selectedDevice?.name ?? t.brand.noConnection}
             </span>
           </div>
 
           <button
             type="button"
-            onClick={onOpenPluginSettings}
-            aria-label="Configurar módulos e tema"
-            title="Configurar Módulos e Tema"
-            className="w-10 h-10 rounded-xl bg-[#15151D] border border-zinc-800 text-[#D4D4D8] flex items-center justify-center cursor-pointer"
+            onClick={() => setLocale(locale === 'pt-BR' ? 'en-US' : 'pt-BR')}
+            aria-label={t.settings.languageLabel}
+            title={t.settings.languageLabel}
+            className="h-9 px-2 rounded-xl bg-[#15151D] border border-zinc-800 text-[10px] font-mono font-semibold text-[#D4D4D8] inline-flex items-center gap-1 cursor-pointer"
           >
-            <SlidersHorizontal className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
+            <Globe className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
+            <span>{locale === 'pt-BR' ? 'PT' : 'EN'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenGeneralSettings}
+            aria-label={t.settings.openAria}
+            title={t.settings.openAria}
+            className="w-9 h-9 rounded-xl bg-[#15151D] border border-zinc-800 text-[#D4D4D8] flex items-center justify-center cursor-pointer"
+          >
+            <Settings2 className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
           </button>
         </div>
       </header>
@@ -208,10 +248,10 @@ export function MobileLayout({
                 )}
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#FAFAFA] truncate">
-                    {hostInfo.hostname} · {hostInfo.platformLabel}
+                    {hostName} · {hostPlatform}
                   </p>
                   <p className="text-[11px] font-mono text-[#A1A1AA] truncate">
-                    {hostInfo.networkLabel} · {hostInfo.localIpLabel}
+                    {hostNetwork} · {t.brand.waitingNetwork}
                   </p>
                 </div>
               </div>
@@ -237,11 +277,11 @@ export function MobileLayout({
               onUnpair={onUnpair}
             />
 
-            {/* Discovered Computers List + Scan QR Code */}
+            {/* Discovered Peers List + Scan QR Code */}
             <section className="accent-panel rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display font-bold text-sm text-[#FAFAFA]">
-                  Dispositivos na Rede
+                  {t.devices.listTitle}
                 </h3>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -254,7 +294,7 @@ export function MobileLayout({
                     }}
                   >
                     <QrCode className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-                    <span>Escanear QR</span>
+                    <span>{t.devices.scanQr}</span>
                   </button>
 
                   <button
@@ -264,11 +304,14 @@ export function MobileLayout({
                     className="h-9 px-2.5 rounded-xl bg-[#1A1A22] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-65"
                   >
                     {isScanning ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{color: 'var(--accent-color)'}} />
+                      <RefreshCw
+                        className="w-3.5 h-3.5 animate-spin"
+                        style={{color: 'var(--accent-color)'}}
+                      />
                     ) : (
                       <Radar className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
                     )}
-                    <span>{isScanning ? 'Buscando...' : 'Buscar'}</span>
+                    <span>{isScanning ? t.devices.searching : t.devices.searchShort}</span>
                   </button>
                 </div>
               </div>
@@ -277,11 +320,9 @@ export function MobileLayout({
                 <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-5 text-center space-y-2.5">
                   <Radar className="w-7 h-7 mx-auto" style={{color: 'var(--accent-color)'}} />
                   <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[#FAFAFA]">
-                      Nenhum dispositivo encontrado na rede local
-                    </p>
+                    <p className="text-xs font-semibold text-[#FAFAFA]">{t.devices.emptyTitle}</p>
                     <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
-                      Certifique-se de que ambos estão conectados no mesmo Wi-Fi.
+                      {t.devices.emptyDesc}
                     </p>
                   </div>
                 </div>
@@ -289,7 +330,7 @@ export function MobileLayout({
                 <div className="space-y-2">
                   {devices.map((dev) => {
                     const selected = dev.id === selectedDevice?.id;
-                    const Icon = dev.kind === 'laptop' ? Laptop : Monitor;
+                    const Icon = getDeviceIcon(dev);
                     return (
                       <div
                         key={dev.id}
@@ -303,9 +344,7 @@ export function MobileLayout({
                           }
                         }}
                         className={`rounded-xl p-3 border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
-                          selected
-                            ? 'bg-[#171720]'
-                            : 'bg-[#0B0B0F] border-zinc-800/80'
+                          selected ? 'bg-[#171720]' : 'bg-[#0B0B0F] border-zinc-800/80'
                         }`}
                         style={
                           selected
@@ -327,12 +366,15 @@ export function MobileLayout({
                               {dev.name}
                             </p>
                             <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums truncate">
-                              {dev.ip} ·{' '}
+                              {dev.deviceType === 'mobile'
+                                ? t.devices.typeMobile
+                                : t.devices.typePc}{' '}
+                              · {dev.ip} ·{' '}
                               {dev.state === 'connected'
-                                ? 'Conectado'
+                                ? t.devices.connected
                                 : dev.state === 'available'
-                                ? 'Disponível'
-                                : 'Offline'}
+                                ? t.devices.availableShort
+                                : t.devices.offlineShort}
                             </p>
                           </div>
                         </div>
@@ -347,7 +389,7 @@ export function MobileLayout({
                             className="h-9 px-3 rounded-lg text-[11px] font-semibold text-white shrink-0 cursor-pointer"
                             style={{backgroundColor: 'var(--accent-color)'}}
                           >
-                            Parear
+                            {t.devices.pair}
                           </button>
                         )}
                       </div>
@@ -379,9 +421,22 @@ export function MobileLayout({
               />
             ) : (
               <>
-                {enabledPlugins.touchpad && (
+                {isRemoteMobile && (
+                  <div
+                    className="rounded-xl bg-[#121216] border px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-[#D4D4D8]"
+                    style={{borderColor: 'rgba(var(--accent-rgb), 0.35)'}}
+                  >
+                    <Smartphone
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{color: 'var(--accent-color)'}}
+                    />
+                    <span>{t.desktop.mobilePeerBadge}</span>
+                  </div>
+                )}
+
+                {!isRemoteMobile && enabledPlugins.touchpad && (
                   <TouchpadModule
-                    targetDeviceName={deviceName ?? 'Dispositivo na rede local'}
+                    targetDeviceName={deviceName ?? t.common.unknownTarget}
                     allowGamepadMode
                     onRemoteAction={onRemoteAction}
                     onSendText={onSendRemoteText}
@@ -455,11 +510,12 @@ export function MobileLayout({
                     onTestRule={onTestRule}
                   />
                 )}
-                {enabledPlugins.remoteCommands && (
+                {!isRemoteMobile && enabledPlugins.remoteCommands && (
                   <RemoteCommandsModule
                     commands={commands}
                     onExecuteCommand={onExecuteCommand}
                     onAddCommand={onAddCommand}
+                    onDeleteCommand={onDeleteCommand}
                   />
                 )}
                 {enabledPlugins.notifications && (
@@ -479,6 +535,15 @@ export function MobileLayout({
                     conversations={smsConversations}
                     onSendSms={onSendSms}
                     onStartNewSms={onStartNewSms}
+                  />
+                )}
+                {enabledPlugins.deviceSpecs && (
+                  <DeviceSpecsModule
+                    localSpecs={localSpecs}
+                    remoteSpecs={remoteSpecs}
+                    connectedDeviceName={isConnected ? deviceName : null}
+                    onRefreshSpecs={onRefreshSpecs}
+                    onNotify={onNotify}
                   />
                 )}
               </>
@@ -503,15 +568,16 @@ function DisconnectedMobileNotice({
   device: Device;
   onRequestPairing: () => void;
 }) {
+  const {t, fmt} = useI18n();
   return (
     <div className="accent-panel rounded-2xl p-6 text-center space-y-3">
       <p className="font-display font-bold text-base text-[#FAFAFA]">
-        {device.name} não está conectado
+        {fmt(t.devices.disconnectedTitle, {name: device.name})}
       </p>
       <p className="text-xs text-[#A1A1AA]">
         {device.state === 'available'
-          ? 'Finalize o pareamento para desbloquear estes controles.'
-          : 'Conecte o dispositivo à mesma rede Wi-Fi para continuar.'}
+          ? t.devices.disconnectedAvailableDesc
+          : t.devices.disconnectedOfflineDesc}
       </p>
       {device.state === 'available' && (
         <button
@@ -520,7 +586,7 @@ function DisconnectedMobileNotice({
           className="h-11 px-5 rounded-xl text-xs font-semibold text-white cursor-pointer"
           style={{backgroundColor: 'var(--accent-color)'}}
         >
-          Solicitar Pareamento
+          {t.devices.requestPairing}
         </button>
       )}
     </div>

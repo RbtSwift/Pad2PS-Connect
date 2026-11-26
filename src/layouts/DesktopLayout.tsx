@@ -1,8 +1,9 @@
-import {QrCode, ShieldAlert, SlidersHorizontal, WifiOff} from 'lucide-react';
+import {QrCode, ShieldAlert, SlidersHorizontal, Smartphone, WifiOff} from 'lucide-react';
 import {useState} from 'react';
 import {AutomationsModule} from '../components/AutomationsModule';
 import {ClipboardModule} from '../components/ClipboardModule';
 import {DeviceHeader} from '../components/DeviceHeader';
+import {DeviceSpecsModule} from '../components/DeviceSpecsModule';
 import {FileBrowserModule} from '../components/FileBrowserModule';
 import {FileTransferModule} from '../components/FileTransferModule';
 import {MediaControlModule} from '../components/MediaControlModule';
@@ -12,9 +13,13 @@ import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
 import {Sidebar} from '../components/Sidebar';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
 import {TouchpadModule} from '../components/TouchpadModule';
+import {useI18n} from '../i18n';
 import type {
+  AutomationActionKey,
   AutomationRule,
+  AutomationTriggerKey,
   Device,
+  DeviceSpecs,
   HostMachineInfo,
   MediaTrackState,
   NotificationItem,
@@ -22,6 +27,7 @@ import type {
   RemoteCommand,
   RemoteFsEntry,
   SmsConversation,
+  ToastMessage,
   TransferFileType,
   TransferItem,
 } from '../types/connect';
@@ -50,12 +56,15 @@ interface DesktopLayoutProps {
   incomingCallActive: boolean;
   commands: RemoteCommand[];
   remoteFiles: RemoteFsEntry[];
+  localSpecs: DeviceSpecs;
+  remoteSpecs: DeviceSpecs | null;
   onSelectDevice: (id: string) => void;
   onScanDevices: () => void;
   onRequestPairing: (device: Device, mode?: 'code' | 'qr') => void;
   onOpenQrPairing: () => void;
   onPing: (device: Device) => void;
   onFindDevice: (device: Device) => void;
+  onOpenGeneralSettings: () => void;
   onOpenPluginSettings: () => void;
   onUnpair: (device: Device) => void;
   onSendFiles: (files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>) => void;
@@ -79,18 +88,16 @@ interface DesktopLayoutProps {
   onSendSms: (conversationId: string, text: string) => void;
   onStartNewSms: (recipient: string, text: string) => string;
   onToggleRule: (id: string) => void;
-  onAddRule: (
-    triggerKey: string,
-    triggerLabel: string,
-    actionKey: string,
-    actionLabel: string
-  ) => void;
+  onAddRule: (triggerKey: AutomationTriggerKey, actionKey: AutomationActionKey) => void;
   onDeleteRule: (id: string) => void;
   onTestRule: (rule: AutomationRule) => void;
   onExecuteCommand: (cmd: RemoteCommand) => void;
   onAddCommand: (name: string, command: string) => void;
+  onDeleteCommand: (id: string) => void;
   onSlideChange: (slide: number) => void;
   onDownloadRemoteFile: (entry: RemoteFsEntry, fullPath: string) => void;
+  onRefreshSpecs: (scope: 'local' | 'remote') => void;
+  onNotify: (title: string, detail?: string, tone?: ToastMessage['tone']) => void;
 }
 
 export function DesktopLayout({
@@ -110,12 +117,15 @@ export function DesktopLayout({
   incomingCallActive,
   commands,
   remoteFiles,
+  localSpecs,
+  remoteSpecs,
   onSelectDevice,
   onScanDevices,
   onRequestPairing,
   onOpenQrPairing,
   onPing,
   onFindDevice,
+  onOpenGeneralSettings,
   onOpenPluginSettings,
   onUnpair,
   onSendFiles,
@@ -144,11 +154,16 @@ export function DesktopLayout({
   onTestRule,
   onExecuteCommand,
   onAddCommand,
+  onDeleteCommand,
   onSlideChange,
   onDownloadRemoteFile,
+  onRefreshSpecs,
+  onNotify,
 }: DesktopLayoutProps) {
+  const {t, fmt} = useI18n();
   const [categoryFilter, setCategoryFilter] = useState<DesktopCategoryFilter>('all');
 
+  const isRemoteMobile = selectedDevice?.deviceType === 'mobile';
   const activePluginsCount = Object.values(enabledPlugins).filter(Boolean).length;
   const totalPluginsCount = Object.keys(enabledPlugins).length;
 
@@ -157,6 +172,10 @@ export function DesktopLayout({
     category: 'transferencia' | 'controle' | 'sistema' | 'automacoes'
   ) => {
     if (!enabledPlugins[id]) return false;
+    // Oculta módulos exclusivos de computador quando o par conectado for outro celular
+    if (isRemoteMobile && (id === 'touchpad' || id === 'remoteCommands')) {
+      return false;
+    }
     return categoryFilter === 'all' || categoryFilter === category;
   };
 
@@ -170,6 +189,7 @@ export function DesktopLayout({
     showModule('notifications', 'sistema') ||
     showModule('sms', 'sistema') ||
     showModule('remoteCommands', 'sistema') ||
+    showModule('deviceSpecs', 'sistema') ||
     showModule('automations', 'automacoes');
 
   const isConnected = selectedDevice?.state === 'connected';
@@ -187,6 +207,7 @@ export function DesktopLayout({
         onScanDevices={onScanDevices}
         onRequestPairing={(dev) => onRequestPairing(dev, 'code')}
         onOpenQrPairing={onOpenQrPairing}
+        onOpenGeneralSettings={onOpenGeneralSettings}
       />
 
       <main className="flex-1 min-w-0 h-full overflow-y-auto p-5 lg:p-6 space-y-5">
@@ -209,15 +230,15 @@ export function DesktopLayout({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
                 role="tablist"
-                aria-label="Filtrar módulos por categoria"
+                aria-label={t.desktop.filterAria}
                 className="inline-flex flex-wrap items-center rounded-xl bg-[#121216] border border-zinc-800/90 p-1 gap-1"
               >
                 {[
-                  {id: 'all', label: 'Todos os Módulos'},
-                  {id: 'transferencia', label: 'Arquivos & Clipboard'},
-                  {id: 'controle', label: 'Controle & Mídia'},
-                  {id: 'sistema', label: 'Notificações, SMS & Comandos'},
-                  {id: 'automacoes', label: 'Automações'},
+                  {id: 'all', label: t.desktop.categoryAll},
+                  {id: 'transferencia', label: t.desktop.categoryTransfer},
+                  {id: 'controle', label: t.desktop.categoryControl},
+                  {id: 'sistema', label: t.desktop.categorySystem},
+                  {id: 'automacoes', label: t.desktop.categoryAutomations},
                 ].map((tab) => {
                   const active = categoryFilter === tab.id;
                   return (
@@ -244,21 +265,30 @@ export function DesktopLayout({
                 })}
               </div>
 
-              <p className="text-xs text-[#71717A] tabular-nums">
-                {isConnected
-                  ? 'Sessão LAN criptografada · Porta TCP 1716'
-                  : 'Aguardando dispositivo pareado · Porta TCP 1716'}
-              </p>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {isRemoteMobile && (
+                  <span
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#14141C] border text-[#D4D4D8]"
+                    style={{borderColor: 'rgba(var(--accent-rgb), 0.35)'}}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
+                    <span>{t.desktop.mobilePeerBadge}</span>
+                  </span>
+                )}
+                <p className="text-xs text-[#71717A] tabular-nums">
+                  {isConnected ? t.desktop.sessionEncrypted : t.desktop.sessionStandby}
+                </p>
+              </div>
             </div>
 
             {!hasVisibleModules ? (
               <div className="accent-panel rounded-2xl p-10 text-center space-y-3">
                 <SlidersHorizontal className="w-8 h-8 mx-auto text-[#71717A]" />
                 <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-                  Nenhum módulo ativo nesta categoria
+                  {t.desktop.noModulesTitle}
                 </h3>
                 <p className="text-xs text-[#A1A1AA] max-w-md mx-auto">
-                  Ative os módulos desejados nas configurações para visualizar controles e transferências aqui.
+                  {t.desktop.noModulesDesc}
                 </p>
                 <button
                   type="button"
@@ -266,7 +296,7 @@ export function DesktopLayout({
                   className="h-10 px-4 rounded-xl text-xs font-semibold text-white cursor-pointer"
                   style={{backgroundColor: 'var(--accent-color)'}}
                 >
-                  Abrir Configurações de Módulos
+                  {t.desktop.openModuleSettings}
                 </button>
               </div>
             ) : (
@@ -278,6 +308,29 @@ export function DesktopLayout({
                     onSendFiles={onSendFiles}
                     onSendUrl={onSendUrl}
                     onOpenFolder={onOpenFolder}
+                  />
+                )}
+
+                {showModule('clipboard', 'transferencia') && (
+                  <ClipboardModule
+                    deviceName={deviceName}
+                    clipboardText={clipboardText}
+                    autoSync={clipboardAutoSync}
+                    onToggleAutoSync={onToggleClipboardAutoSync}
+                    onCopyText={onCopyClipboard}
+                    onPushClipboard={onPushClipboard}
+                  />
+                )}
+
+                {showModule('mediaControl', 'controle') && (
+                  <MediaControlModule
+                    media={media}
+                    onTogglePlay={onTogglePlay}
+                    onPrevTrack={onPrevTrack}
+                    onNextTrack={onNextTrack}
+                    onSeek={onSeekMedia}
+                    onVolumeChange={onVolumeChange}
+                    onToggleMute={onToggleMute}
                   />
                 )}
 
@@ -312,32 +365,9 @@ export function DesktopLayout({
                   />
                 )}
 
-                {showModule('mediaControl', 'controle') && (
-                  <MediaControlModule
-                    media={media}
-                    onTogglePlay={onTogglePlay}
-                    onPrevTrack={onPrevTrack}
-                    onNextTrack={onNextTrack}
-                    onSeek={onSeekMedia}
-                    onVolumeChange={onVolumeChange}
-                    onToggleMute={onToggleMute}
-                  />
-                )}
-
-                {showModule('clipboard', 'transferencia') && (
-                  <ClipboardModule
-                    deviceName={deviceName}
-                    clipboardText={clipboardText}
-                    autoSync={clipboardAutoSync}
-                    onToggleAutoSync={onToggleClipboardAutoSync}
-                    onCopyText={onCopyClipboard}
-                    onPushClipboard={onPushClipboard}
-                  />
-                )}
-
                 {showModule('touchpad', 'controle') && (
                   <TouchpadModule
-                    targetDeviceName={deviceName ?? 'Dispositivo na rede local'}
+                    targetDeviceName={deviceName ?? t.common.unknownTarget}
                     onRemoteAction={onRemoteAction}
                     onSendText={onSendRemoteText}
                   />
@@ -348,6 +378,7 @@ export function DesktopLayout({
                     commands={commands}
                     onExecuteCommand={onExecuteCommand}
                     onAddCommand={onAddCommand}
+                    onDeleteCommand={onDeleteCommand}
                   />
                 )}
 
@@ -362,6 +393,16 @@ export function DesktopLayout({
 
                 {showModule('presentation', 'controle') && (
                   <PresentationModule onSlideChange={onSlideChange} />
+                )}
+
+                {showModule('deviceSpecs', 'sistema') && (
+                  <DeviceSpecsModule
+                    localSpecs={localSpecs}
+                    remoteSpecs={remoteSpecs}
+                    connectedDeviceName={isConnected ? deviceName : null}
+                    onRefreshSpecs={onRefreshSpecs}
+                    onNotify={onNotify}
+                  />
                 )}
               </div>
             )}
@@ -379,10 +420,13 @@ export function DesktopLayout({
             </div>
             <div className="space-y-1.5">
               <h3 className="font-display font-bold text-lg text-[#FAFAFA]">
-                Dispositivo pronto para pareamento
+                {t.devices.readyToPairTitle}
               </h3>
               <p className="text-sm text-[#A1A1AA]">
-                {selectedDevice.name} foi detectado na sub-rede local ({selectedDevice.ip}). Valide o código de 6 dígitos ou leia o QR Code para liberar os módulos.
+                {fmt(t.devices.readyToPairDesc, {
+                  name: selectedDevice.name,
+                  ip: selectedDevice.ip,
+                })}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3">
@@ -392,7 +436,7 @@ export function DesktopLayout({
                 className="h-11 px-5 rounded-xl text-sm font-semibold text-white cursor-pointer neon-glow-accent"
                 style={{backgroundColor: 'var(--accent-color)'}}
               >
-                Solicitar Pareamento Seguro
+                {t.devices.requestSecurePairingBtn}
               </button>
               <button
                 type="button"
@@ -400,7 +444,7 @@ export function DesktopLayout({
                 className="h-11 px-4 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-sm font-medium text-[#FAFAFA] inline-flex items-center gap-2 cursor-pointer"
               >
                 <QrCode className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
-                <span>Parear por QR Code</span>
+                <span>{t.devices.pairQrBtn}</span>
               </button>
             </div>
           </div>
@@ -408,18 +452,20 @@ export function DesktopLayout({
           <div className="accent-panel rounded-2xl p-8 sm:p-10 text-center space-y-3 max-w-xl mx-auto mt-6">
             <WifiOff className="w-10 h-10 mx-auto text-[#71717A]" />
             <h3 className="font-display font-bold text-lg text-[#FAFAFA]">
-              Dispositivo offline no momento
+              {t.devices.offlineTitle}
             </h3>
             <p className="text-sm text-[#A1A1AA]">
-              {selectedDevice?.name} está salvo como pareado, mas não responde na rede Wi-Fi local.
-              {selectedDevice?.lastSeen ? ` Visto por último: ${selectedDevice.lastSeen}.` : ''}
+              {fmt(t.devices.offlineDesc, {name: selectedDevice?.name ?? t.common.unknownTarget})}
+              {selectedDevice?.lastSeen
+                ? ` ${t.devices.lastSeenPrefix} ${selectedDevice.lastSeen}.`
+                : ''}
             </p>
             <button
               type="button"
               onClick={onScanDevices}
               className="h-10 px-4 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] cursor-pointer"
             >
-              Buscar Novamente na Rede
+              {t.devices.searchAgain}
             </button>
           </div>
         )}

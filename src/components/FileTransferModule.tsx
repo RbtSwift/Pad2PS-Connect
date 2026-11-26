@@ -14,6 +14,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
+import {useI18n} from '../i18n';
 import type {TransferFileType, TransferItem} from '../types/connect';
 
 interface FileTransferModuleProps {
@@ -63,6 +64,7 @@ export function FileTransferModule({
   onSendUrl,
   onOpenFolder,
 }: FileTransferModuleProps) {
+  const {t, fmt} = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [urlInput, setUrlInput] = useState('');
@@ -98,16 +100,16 @@ export function FileTransferModule({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Compartilhamento de Arquivos e Links
+            {t.fileTransfer.title}
           </h3>
           <p className="text-xs text-[#A1A1AA] truncate">
             {deviceName
-              ? `Envio direto via LAN para ${deviceName}`
-              : 'Pronto para envio via rede local'}
+              ? fmt(t.fileTransfer.subtitleConnected, {name: deviceName})
+              : t.fileTransfer.subtitleIdle}
           </p>
         </div>
         <span className="text-xs font-mono text-[#A1A1AA] tabular-nums shrink-0">
-          {transfers.length} itens
+          {fmt(t.fileTransfer.itemsCount, {count: transfers.length})}
         </span>
       </div>
 
@@ -156,12 +158,8 @@ export function FileTransferModule({
               <UploadCloud className="w-5 h-5" style={{color: 'var(--accent-color)'}} />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-medium text-[#FAFAFA]">
-                Arraste e solte arquivos aqui
-              </p>
-              <p className="text-xs text-[#A1A1AA]">
-                Sem limite de tamanho · Criptografia TLS local
-              </p>
+              <p className="text-sm font-medium text-[#FAFAFA]">{t.fileTransfer.dropTitle}</p>
+              <p className="text-xs text-[#A1A1AA]">{t.fileTransfer.dropSubtitle}</p>
             </div>
           </div>
 
@@ -174,7 +172,7 @@ export function FileTransferModule({
               boxShadow: '0 0 14px rgba(var(--accent-rgb), 0.35)',
             }}
           >
-            Selecionar Arquivos
+            {t.fileTransfer.selectFiles}
           </button>
         </div>
       </div>
@@ -187,8 +185,8 @@ export function FileTransferModule({
             type="text"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="Enviar Link / URL para abrir no navegador..."
-            aria-label="Enviar Link ou URL"
+            placeholder={t.fileTransfer.urlPlaceholder}
+            aria-label={t.fileTransfer.urlAria}
             className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
           />
         </div>
@@ -198,21 +196,19 @@ export function FileTransferModule({
           className="h-10 px-3.5 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] disabled:opacity-45 border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           <Send className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-          <span>Enviar Link</span>
+          <span>{t.fileTransfer.sendLink}</span>
         </button>
       </form>
 
       {/* Recent Transfers List */}
       <div className="space-y-2">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-          Transferências Recentes
+          {t.fileTransfer.recentTitle}
         </p>
 
         {transfers.length === 0 ? (
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-5 text-center">
-            <p className="text-xs text-[#71717A]">
-              Nenhuma transferência realizada ainda
-            </p>
+            <p className="text-xs text-[#71717A]">{t.fileTransfer.empty}</p>
           </div>
         ) : (
           <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
@@ -239,7 +235,9 @@ export function FileTransferModule({
                           ) : (
                             <ArrowDownLeft className="w-3 h-3 text-emerald-400 shrink-0" />
                           )}
-                          <span>{item.direction === 'sent' ? 'Enviado' : 'Recebido'}</span>
+                          <span>
+                            {item.direction === 'sent' ? t.fileTransfer.sent : t.fileTransfer.received}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono">{item.sizeLabel}</span>
                           <span aria-hidden="true">·</span>
@@ -256,7 +254,7 @@ export function FileTransferModule({
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Concluído</span>
+                          <span>{t.fileTransfer.completed}</span>
                         </span>
                         <button
                           type="button"
@@ -264,7 +262,7 @@ export function FileTransferModule({
                           className="h-8 px-2.5 rounded-lg bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-[11px] font-medium text-[#D4D4D8] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                         >
                           <FolderOpen className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-                          <span>Abrir Pasta</span>
+                          <span>{t.fileTransfer.openFolder}</span>
                         </button>
                       </div>
                     )}

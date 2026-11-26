@@ -1,5 +1,6 @@
 import {MessageSquare, Plus, Send, User, X} from 'lucide-react';
 import {useState} from 'react';
+import {useI18n} from '../i18n';
 import type {SmsConversation} from '../types/connect';
 
 interface SmsMessagesModuleProps {
@@ -15,6 +16,7 @@ export function SmsMessagesModule({
   onSendSms,
   onStartNewSms,
 }: SmsMessagesModuleProps) {
+  const {t, fmt} = useI18n();
   const [selectedId, setSelectedId] = useState<string>(conversations[0]?.id ?? '');
   const [messageInput, setMessageInput] = useState('');
   const [isComposingNew, setIsComposingNew] = useState(false);
@@ -48,13 +50,11 @@ export function SmsMessagesModule({
     <section className="accent-panel rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Central de SMS & Mensagens
-          </h3>
+          <h3 className="font-display font-bold text-base text-[#FAFAFA]">{t.sms.title}</h3>
           <p className="text-xs text-[#A1A1AA] truncate">
             {deviceName
-              ? `Envie e responda SMS de ${deviceName} pelo teclado`
-              : 'Envie e responda mensagens SMS pelo teclado'}
+              ? fmt(t.sms.subtitleConnected, {name: deviceName})
+              : t.sms.subtitleIdle}
           </p>
         </div>
 
@@ -74,12 +74,12 @@ export function SmsMessagesModule({
           {isComposingNew ? (
             <>
               <X className="w-3.5 h-3.5" />
-              <span>Voltar</span>
+              <span>{t.common.back}</span>
             </>
           ) : (
             <>
               <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-              <span>Novo SMS</span>
+              <span>{t.sms.newSms}</span>
             </>
           )}
         </button>
@@ -92,28 +92,28 @@ export function SmsMessagesModule({
         >
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-[#D4D4D8]">
-              Destinatário (Contato ou Número)
+              {t.sms.recipientLabel}
             </label>
             <input
               type="text"
               required
               value={newRecipient}
               onChange={(e) => setNewRecipient(e.target.value)}
-              placeholder="Nome do contato ou número com DDD..."
+              placeholder={t.sms.recipientPlaceholder}
               className="w-full h-10 px-3 rounded-xl bg-[#121216] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
             />
           </div>
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-[#D4D4D8]">
-              Mensagem de Texto
+              {t.sms.bodyLabel}
             </label>
             <textarea
               rows={3}
               required
               value={newBody}
               onChange={(e) => setNewBody(e.target.value)}
-              placeholder="Digite o texto do SMS para enviar via celular..."
+              placeholder={t.sms.bodyPlaceholder}
               className="w-full p-3 rounded-xl bg-[#121216] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A] resize-none"
             />
           </div>
@@ -124,19 +124,15 @@ export function SmsMessagesModule({
             style={{backgroundColor: 'var(--accent-color)'}}
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Enviar SMS pelo Celular</span>
+            <span>{t.sms.sendViaPhone}</span>
           </button>
         </form>
       ) : conversations.length === 0 ? (
         <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-6 text-center space-y-2.5">
           <MessageSquare className="w-6 h-6 mx-auto text-[#71717A]" />
           <div className="space-y-1">
-            <p className="text-xs font-semibold text-[#D4D4D8]">
-              Nenhuma conversa selecionada
-            </p>
-            <p className="text-[11px] text-[#71717A]">
-              As mensagens SMS sincronizadas aparecerão aqui quando um celular estiver pareado.
-            </p>
+            <p className="text-xs font-semibold text-[#D4D4D8]">{t.sms.emptyTitle}</p>
+            <p className="text-[11px] text-[#71717A]">{t.sms.emptyDesc}</p>
           </div>
           <button
             type="button"
@@ -144,7 +140,7 @@ export function SmsMessagesModule({
             className="h-9 px-3.5 rounded-lg bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-            <span>Escrever SMS</span>
+            <span>{t.sms.writeSms}</span>
           </button>
         </div>
       ) : (
@@ -248,14 +244,14 @@ export function SmsMessagesModule({
                   type="text"
                   value={messageInput}
                   onChange={(e) => setMessageInput(e.target.value)}
-                  placeholder="Responder SMS pelo PC..."
-                  aria-label="Responder mensagem SMS"
+                  placeholder={t.sms.threadInputPlaceholder}
+                  aria-label={t.sms.threadInputAria}
                   className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#121216] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
                 />
                 <button
                   type="submit"
                   disabled={!messageInput.trim()}
-                  aria-label="Enviar SMS"
+                  aria-label={t.sms.sendAria}
                   className="h-9 px-3 rounded-lg text-xs font-semibold text-white disabled:opacity-45 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                   style={{backgroundColor: 'var(--accent-color)'}}
                 >

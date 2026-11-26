@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
+import {useI18n} from '../i18n';
 
 interface VirtualGamepadProps {
   targetDeviceName: string;
@@ -18,10 +19,11 @@ interface VirtualGamepadProps {
 
 interface AnalogStickProps {
   label: string;
+  ariaLabel: string;
   onMove: (x: number, y: number) => void;
 }
 
-function AnalogStick({label, onMove}: AnalogStickProps) {
+function AnalogStick({label, ariaLabel, onMove}: AnalogStickProps) {
   const baseRef = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState({x: 0, y: 0});
   const [dragging, setDragging] = useState(false);
@@ -66,7 +68,7 @@ function AnalogStick({label, onMove}: AnalogStickProps) {
         }}
         onPointerUp={resetStick}
         onPointerCancel={resetStick}
-        aria-label={`Analógico ${label}`}
+        aria-label={ariaLabel}
         className="relative w-20 h-20 rounded-full bg-[#0B0B0F] border border-zinc-700/90 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
       >
         <div
@@ -85,12 +87,13 @@ function AnalogStick({label, onMove}: AnalogStickProps) {
 }
 
 export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepadProps) {
+  const {t, fmt} = useI18n();
   const [activeBtn, setActiveBtn] = useState<string | null>(null);
-  const [telemetry, setTelemetry] = useState('Aguardando entrada · Baixa latência UDP');
+  const [telemetry, setTelemetry] = useState<string | null>(null);
 
   const triggerButton = (btn: string) => {
     setActiveBtn(btn);
-    setTelemetry(`Botão [${btn}] enviado para ${targetDeviceName}`);
+    setTelemetry(fmt(t.gamepad.buttonSent, {btn, name: targetDeviceName}));
     onButtonPress?.(btn);
     window.setTimeout(() => {
       setActiveBtn((prev) => (prev === btn ? null : prev));
@@ -103,10 +106,10 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
       <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/90 px-3 py-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#D4D4D8] truncate">
           <Gamepad2 className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--accent-color)'}} />
-          <span className="truncate">{telemetry}</span>
+          <span className="truncate">{telemetry ?? t.gamepad.standbyTelemetry}</span>
         </span>
         <span className="text-[10px] font-mono text-emerald-400 shrink-0 tabular-nums">
-          X-Input LAN
+          {t.gamepad.xInputBadge}
         </span>
       </div>
 
@@ -172,8 +175,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div />
             <button
               type="button"
-              aria-label="Direcional Cima"
-              onPointerDown={() => triggerButton('Cima')}
+              aria-label={t.gamepad.upAria}
+              onPointerDown={() => triggerButton(t.gamepad.up)}
               className="rounded-lg bg-[#16161E] active:scale-90 border border-zinc-700/80 flex items-center justify-center text-[#FAFAFA] cursor-pointer"
             >
               <ChevronUp className="w-5 h-5" />
@@ -182,8 +185,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
 
             <button
               type="button"
-              aria-label="Direcional Esquerda"
-              onPointerDown={() => triggerButton('Esquerda')}
+              aria-label={t.gamepad.leftAria}
+              onPointerDown={() => triggerButton(t.gamepad.left)}
               className="rounded-lg bg-[#16161E] active:scale-90 border border-zinc-700/80 flex items-center justify-center text-[#FAFAFA] cursor-pointer"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -191,8 +194,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div className="rounded-lg bg-[#0B0B0F] border border-zinc-800/70" />
             <button
               type="button"
-              aria-label="Direcional Direita"
-              onPointerDown={() => triggerButton('Direita')}
+              aria-label={t.gamepad.rightAria}
+              onPointerDown={() => triggerButton(t.gamepad.right)}
               className="rounded-lg bg-[#16161E] active:scale-90 border border-zinc-700/80 flex items-center justify-center text-[#FAFAFA] cursor-pointer"
             >
               <ChevronRight className="w-5 h-5" />
@@ -201,8 +204,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div />
             <button
               type="button"
-              aria-label="Direcional Baixo"
-              onPointerDown={() => triggerButton('Baixo')}
+              aria-label={t.gamepad.downAria}
+              onPointerDown={() => triggerButton(t.gamepad.down)}
               className="rounded-lg bg-[#16161E] active:scale-90 border border-zinc-700/80 flex items-center justify-center text-[#FAFAFA] cursor-pointer"
             >
               <ChevronDown className="w-5 h-5" />
@@ -217,8 +220,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div />
             <button
               type="button"
-              aria-label="Botão Triângulo"
-              onPointerDown={() => triggerButton('Triângulo △')}
+              aria-label={t.gamepad.triangleAria}
+              onPointerDown={() => triggerButton(t.gamepad.triangle)}
               className="rounded-full bg-[#16161E] active:scale-90 border border-emerald-500/45 flex items-center justify-center text-emerald-400 cursor-pointer"
             >
               <Triangle className="w-4 h-4" />
@@ -227,8 +230,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
 
             <button
               type="button"
-              aria-label="Botão Quadrado"
-              onPointerDown={() => triggerButton('Quadrado □')}
+              aria-label={t.gamepad.squareAria}
+              onPointerDown={() => triggerButton(t.gamepad.square)}
               className="rounded-full bg-[#16161E] active:scale-90 border border-pink-500/45 flex items-center justify-center text-pink-400 cursor-pointer"
             >
               <Square className="w-4 h-4" />
@@ -236,8 +239,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div />
             <button
               type="button"
-              aria-label="Botão Círculo"
-              onPointerDown={() => triggerButton('Círculo ○')}
+              aria-label={t.gamepad.circleAria}
+              onPointerDown={() => triggerButton(t.gamepad.circle)}
               className="rounded-full bg-[#16161E] active:scale-90 border border-rose-500/45 flex items-center justify-center text-rose-400 cursor-pointer"
             >
               <Circle className="w-4 h-4" />
@@ -246,8 +249,8 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
             <div />
             <button
               type="button"
-              aria-label="Botão X"
-              onPointerDown={() => triggerButton('X ✕')}
+              aria-label={t.gamepad.crossAria}
+              onPointerDown={() => triggerButton(t.gamepad.cross)}
               className="rounded-full bg-[#16161E] active:scale-90 border border-sky-500/45 flex items-center justify-center text-sky-400 cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -260,18 +263,32 @@ export function VirtualGamepad({targetDeviceName, onButtonPress}: VirtualGamepad
       {/* Dual Analog Sticks */}
       <div className="flex items-center justify-around pt-1 border-t border-zinc-800/80">
         <AnalogStick
-          label="Analógico L3"
+          label={t.gamepad.analogL3}
+          ariaLabel={fmt(t.gamepad.analogAria, {label: 'L3'})}
           onMove={(x, y) => {
             if (x !== 0 || y !== 0) {
-              setTelemetry(`Analógico L3: X ${x.toFixed(2)} · Y ${y.toFixed(2)}`);
+              setTelemetry(
+                fmt(t.gamepad.analogMoved, {
+                  label: 'L3',
+                  x: x.toFixed(2),
+                  y: y.toFixed(2),
+                })
+              );
             }
           }}
         />
         <AnalogStick
-          label="Analógico R3"
+          label={t.gamepad.analogR3}
+          ariaLabel={fmt(t.gamepad.analogAria, {label: 'R3'})}
           onMove={(x, y) => {
             if (x !== 0 || y !== 0) {
-              setTelemetry(`Analógico R3: X ${x.toFixed(2)} · Y ${y.toFixed(2)}`);
+              setTelemetry(
+                fmt(t.gamepad.analogMoved, {
+                  label: 'R3',
+                  x: x.toFixed(2),
+                  y: y.toFixed(2),
+                })
+              );
             }
           }}
         />

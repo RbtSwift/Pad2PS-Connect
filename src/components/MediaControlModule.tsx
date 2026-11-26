@@ -7,6 +7,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import {useI18n} from '../i18n';
 import type {MediaTrackState} from '../types/connect';
 
 interface MediaControlModuleProps {
@@ -35,6 +36,7 @@ export function MediaControlModule({
   onVolumeChange,
   onToggleMute,
 }: MediaControlModuleProps) {
+  const {t} = useI18n();
   const hasTrack = Boolean(media.title.trim());
   const progressPct =
     hasTrack && media.durationSec > 0
@@ -46,10 +48,10 @@ export function MediaControlModule({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Controle Multimídia (MPRIS)
+            {t.media.title}
           </h3>
           <p className="text-xs text-[#A1A1AA] truncate">
-            {hasTrack ? media.source : 'Aguardando player MPRIS2 compatível'}
+            {hasTrack ? media.source : t.media.waitingPlayer}
           </p>
         </div>
         <span
@@ -57,7 +59,7 @@ export function MediaControlModule({
             hasTrack && media.isPlaying ? 'text-emerald-400' : 'text-[#A1A1AA]'
           }`}
         >
-          {!hasTrack ? 'Em espera' : media.isPlaying ? 'Reproduzindo' : 'Pausado'}
+          {!hasTrack ? t.media.standby : media.isPlaying ? t.media.playing : t.media.paused}
         </span>
       </div>
 
@@ -82,10 +84,10 @@ export function MediaControlModule({
 
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-[#FAFAFA] truncate">
-            {hasTrack ? media.title : 'Nenhuma mídia em reprodução no momento'}
+            {hasTrack ? media.title : t.media.noTrackTitle}
           </p>
           <p className="text-xs text-[#A1A1AA] truncate mt-0.5">
-            {hasTrack ? media.artist : 'Inicie um player de áudio ou vídeo no dispositivo conectado'}
+            {hasTrack ? media.artist : t.media.noTrackSubtitle}
           </p>
 
           {/* Progress Bar */}
@@ -97,7 +99,7 @@ export function MediaControlModule({
               value={hasTrack ? media.positionSec : 0}
               disabled={!hasTrack}
               onChange={(e) => onSeek(Number(e.target.value))}
-              aria-label="Progresso da mídia"
+              aria-label={t.media.progressAria}
               className="pad2ps-slider w-full h-1.5 rounded-full disabled:opacity-45"
               style={{
                 background: `linear-gradient(to right, var(--accent-color) ${progressPct}%, #27272A ${progressPct}%)`,
@@ -118,7 +120,7 @@ export function MediaControlModule({
             type="button"
             onClick={onPrevTrack}
             disabled={!hasTrack}
-            aria-label="Faixa anterior"
+            aria-label={t.media.prevAria}
             className="w-11 h-11 rounded-xl bg-[#181820] hover:bg-[#22222D] disabled:opacity-45 border border-zinc-700/80 text-[#FAFAFA] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <SkipBack className="w-4 h-4" />
@@ -128,7 +130,7 @@ export function MediaControlModule({
             type="button"
             onClick={onTogglePlay}
             disabled={!hasTrack}
-            aria-label={media.isPlaying ? 'Pausar mídia' : 'Reproduzir mídia'}
+            aria-label={media.isPlaying ? t.media.pauseAria : t.media.playAria}
             className="w-12 h-11 rounded-xl text-white disabled:opacity-45 flex items-center justify-center transition-all cursor-pointer disabled:cursor-not-allowed neon-glow-accent"
             style={{backgroundColor: 'var(--accent-color)'}}
           >
@@ -143,7 +145,7 @@ export function MediaControlModule({
             type="button"
             onClick={onNextTrack}
             disabled={!hasTrack}
-            aria-label="Próxima faixa"
+            aria-label={t.media.nextAria}
             className="w-11 h-11 rounded-xl bg-[#181820] hover:bg-[#22222D] disabled:opacity-45 border border-zinc-700/80 text-[#FAFAFA] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <SkipForward className="w-4 h-4" />
@@ -155,7 +157,7 @@ export function MediaControlModule({
           <button
             type="button"
             onClick={onToggleMute}
-            aria-label={media.muted ? 'Ativar som' : 'Silenciar volume'}
+            aria-label={media.muted ? t.media.unmuteAria : t.media.muteAria}
             className="text-[#D4D4D8] hover:text-white transition-colors cursor-pointer shrink-0"
           >
             {media.muted || media.volume === 0 ? (
@@ -171,7 +173,7 @@ export function MediaControlModule({
             max={100}
             value={media.muted ? 0 : media.volume}
             onChange={(e) => onVolumeChange(Number(e.target.value))}
-            aria-label="Volume do sistema"
+            aria-label={t.media.volumeAria}
             className="pad2ps-slider flex-1 h-1.5 rounded-full"
             style={{
               background: `linear-gradient(to right, var(--accent-color) ${

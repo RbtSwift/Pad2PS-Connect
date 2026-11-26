@@ -1,20 +1,18 @@
 import {ArrowRight, Plus, Sparkles, Trash2, X, Zap} from 'lucide-react';
 import {useEffect, useState} from 'react';
+import {useI18n} from '../i18n';
 import {
-  AUTOMATION_ACTION_OPTIONS,
-  AUTOMATION_TRIGGER_OPTIONS,
+  AUTOMATION_ACTION_KEYS,
+  AUTOMATION_TRIGGER_KEYS,
+  type AutomationActionKey,
   type AutomationRule,
+  type AutomationTriggerKey,
 } from '../types/connect';
 
 interface AutomationsModuleProps {
   rules: AutomationRule[];
   onToggleRule: (id: string) => void;
-  onAddRule: (
-    triggerKey: string,
-    triggerLabel: string,
-    actionKey: string,
-    actionLabel: string
-  ) => void;
+  onAddRule: (triggerKey: AutomationTriggerKey, actionKey: AutomationActionKey) => void;
   onDeleteRule: (id: string) => void;
   onTestRule: (rule: AutomationRule) => void;
 }
@@ -26,9 +24,14 @@ export function AutomationsModule({
   onDeleteRule,
   onTestRule,
 }: AutomationsModuleProps) {
+  const {t, fmt} = useI18n();
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedTrigger, setSelectedTrigger] = useState(AUTOMATION_TRIGGER_OPTIONS[1].key);
-  const [selectedAction, setSelectedAction] = useState(AUTOMATION_ACTION_OPTIONS[1].key);
+  const [selectedTrigger, setSelectedTrigger] = useState<AutomationTriggerKey>(
+    AUTOMATION_TRIGGER_KEYS[1]
+  );
+  const [selectedAction, setSelectedAction] = useState<AutomationActionKey>(
+    AUTOMATION_ACTION_KEYS[1]
+  );
 
   useEffect(() => {
     if (!isModalOpen) return;
@@ -43,15 +46,24 @@ export function AutomationsModule({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const triggerObj =
-      AUTOMATION_TRIGGER_OPTIONS.find((t) => t.key === selectedTrigger) ??
-      AUTOMATION_TRIGGER_OPTIONS[0];
-    const actionObj =
-      AUTOMATION_ACTION_OPTIONS.find((a) => a.key === selectedAction) ??
-      AUTOMATION_ACTION_OPTIONS[0];
-
-    onAddRule(triggerObj.key, triggerObj.label, actionObj.key, actionObj.label);
+    onAddRule(selectedTrigger, selectedAction);
     setIsModalOpen(false);
+  };
+
+  const resolveTriggerLabel = (rule: AutomationRule) => {
+    const key = rule.triggerKey as AutomationTriggerKey;
+    return t.automations.triggers[key] ?? rule.triggerLabel ?? rule.triggerKey;
+  };
+
+  const resolveActionLabel = (rule: AutomationRule) => {
+    const key = rule.actionKey as AutomationActionKey;
+    return t.automations.actions[key] ?? rule.actionLabel ?? rule.actionKey;
+  };
+
+  const resolveLastTriggered = (rule: AutomationRule) => {
+    if (rule.lastTriggeredKey === 'newly_created') return t.automations.recentlyCreated;
+    if (rule.lastTriggeredKey === 'tested_now') return t.automations.testedNow;
+    return null;
   };
 
   const activeCount = rules.filter((r) => r.enabled).length;
@@ -62,10 +74,10 @@ export function AutomationsModule({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-              Automações por Contexto
+              {t.automations.title}
             </h3>
             <p className="text-xs text-[#A1A1AA] truncate">
-              {activeCount} de {rules.length} regras locais ativas
+              {fmt(t.automations.subtitleCount, {active: activeCount, total: rules.length})}
             </p>
           </div>
 
@@ -79,7 +91,7 @@ export function AutomationsModule({
             }}
           >
             <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-            <span>Nova Regra</span>
+            <span>{t.automations.newRule}</span>
           </button>
         </div>
 
@@ -87,12 +99,8 @@ export function AutomationsModule({
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-6 text-center space-y-2.5">
             <Zap className="w-6 h-6 mx-auto text-[#71717A]" />
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-[#D4D4D8]">
-                Nenhuma regra de automação configurada
-              </p>
-              <p className="text-[11px] text-[#71717A]">
-                Crie regras locais no formato Quando → Então para automatizar ações na rede.
-              </p>
+              <p className="text-xs font-semibold text-[#D4D4D8]">{t.automations.emptyTitle}</p>
+              <p className="text-[11px] text-[#71717A]">{t.automations.emptyDesc}</p>
             </div>
             <button
               type="button"
@@ -100,79 +108,84 @@ export function AutomationsModule({
               className="h-9 px-3.5 rounded-lg bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-              <span>Criar Primeira Regra</span>
+              <span>{t.automations.createFirstRule}</span>
             </button>
           </div>
         ) : (
           <div className="space-y-2.5">
-            {rules.map((rule) => (
-            <div
-              key={rule.id}
-              className={`rounded-xl bg-[#0B0B0F] border p-3.5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                rule.enabled ? 'border-zinc-800/90' : 'border-zinc-800/50 opacity-65'
-              }`}
-            >
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs flex-wrap leading-relaxed">
-                  <span className="text-[#A1A1AA]">Quando</span>
-                  <span className="font-semibold text-[#FAFAFA]">{rule.triggerLabel}</span>
-                  <ArrowRight
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{color: 'var(--accent-color)'}}
-                  />
-                  <span className="text-[#A1A1AA]">Então</span>
-                  <span className="font-semibold text-emerald-400">{rule.actionLabel}</span>
-                </div>
-
-                {rule.lastTriggered && (
-                  <p className="text-[11px] text-[#71717A] inline-flex items-center gap-1">
-                    <Sparkles className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
-                    <span>{rule.lastTriggered}</span>
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                <button
-                  type="button"
-                  onClick={() => onTestRule(rule)}
-                  disabled={!rule.enabled}
-                  title="Simular disparo desta regra"
-                  className="h-8 px-2.5 rounded-lg bg-[#16161E] hover:bg-[#20202C] disabled:opacity-40 border border-zinc-800 text-[11px] font-medium text-[#D4D4D8] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Zap className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
-                  <span>Testar</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={rule.enabled}
-                  aria-label={`Ativar regra: ${rule.triggerLabel}`}
-                  onClick={() => onToggleRule(rule.id)}
-                  className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
-                    rule.enabled ? '' : 'bg-zinc-700'
+            {rules.map((rule) => {
+              const triggerText = resolveTriggerLabel(rule);
+              const actionText = resolveActionLabel(rule);
+              const lastTriggeredText = resolveLastTriggered(rule);
+              return (
+                <div
+                  key={rule.id}
+                  className={`rounded-xl bg-[#0B0B0F] border p-3.5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    rule.enabled ? 'border-zinc-800/90' : 'border-zinc-800/50 opacity-65'
                   }`}
-                  style={rule.enabled ? {backgroundColor: 'var(--accent-color)'} : undefined}
                 >
-                  <span
-                    className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                      rule.enabled ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs flex-wrap leading-relaxed">
+                      <span className="text-[#A1A1AA]">{t.automations.whenLabel}</span>
+                      <span className="font-semibold text-[#FAFAFA]">{triggerText}</span>
+                      <ArrowRight
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{color: 'var(--accent-color)'}}
+                      />
+                      <span className="text-[#A1A1AA]">{t.automations.thenLabel}</span>
+                      <span className="font-semibold text-emerald-400">{actionText}</span>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => onDeleteRule(rule.id)}
-                  aria-label="Remover regra"
-                  className="w-8 h-8 rounded-lg bg-[#16161E] hover:bg-red-500/15 text-[#71717A] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-            ))}
+                    {lastTriggeredText && (
+                      <p className="text-[11px] text-[#71717A] inline-flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
+                        <span>{lastTriggeredText}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => onTestRule(rule)}
+                      disabled={!rule.enabled}
+                      title={t.automations.testTitle}
+                      className="h-8 px-2.5 rounded-lg bg-[#16161E] hover:bg-[#20202C] disabled:opacity-40 border border-zinc-800 text-[11px] font-medium text-[#D4D4D8] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Zap className="w-3 h-3" style={{color: 'var(--accent-color)'}} />
+                      <span>{t.automations.test}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={rule.enabled}
+                      aria-label={fmt(t.automations.toggleAria, {trigger: triggerText})}
+                      onClick={() => onToggleRule(rule.id)}
+                      className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
+                        rule.enabled ? '' : 'bg-zinc-700'
+                      }`}
+                      style={rule.enabled ? {backgroundColor: 'var(--accent-color)'} : undefined}
+                    >
+                      <span
+                        className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          rule.enabled ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onDeleteRule(rule.id)}
+                      aria-label={t.automations.deleteAria}
+                      className="w-8 h-8 rounded-lg bg-[#16161E] hover:bg-red-500/15 text-[#71717A] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -196,12 +209,12 @@ export function AutomationsModule({
                 id="new-rule-modal-title"
                 className="font-display font-bold text-base text-[#FAFAFA]"
               >
-                Criar Regra de Automação
+                {t.automations.modalTitle}
               </h4>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                aria-label="Fechar"
+                aria-label={t.common.close}
                 className="w-8 h-8 rounded-lg bg-[#1A1A22] text-[#A1A1AA] hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -211,16 +224,16 @@ export function AutomationsModule({
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#D4D4D8]">
-                  Quando (Gatilho):
+                  {t.automations.whenFieldLabel}
                 </label>
                 <select
                   value={selectedTrigger}
-                  onChange={(e) => setSelectedTrigger(e.target.value)}
+                  onChange={(e) => setSelectedTrigger(e.target.value as AutomationTriggerKey)}
                   className="w-full h-10 px-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA]"
                 >
-                  {AUTOMATION_TRIGGER_OPTIONS.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
+                  {AUTOMATION_TRIGGER_KEYS.map((key) => (
+                    <option key={key} value={key}>
+                      {t.automations.triggers[key]}
                     </option>
                   ))}
                 </select>
@@ -228,16 +241,16 @@ export function AutomationsModule({
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#D4D4D8]">
-                  Então (Ação Automática):
+                  {t.automations.thenFieldLabel}
                 </label>
                 <select
                   value={selectedAction}
-                  onChange={(e) => setSelectedAction(e.target.value)}
+                  onChange={(e) => setSelectedAction(e.target.value as AutomationActionKey)}
                   className="w-full h-10 px-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA]"
                 >
-                  {AUTOMATION_ACTION_OPTIONS.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
+                  {AUTOMATION_ACTION_KEYS.map((key) => (
+                    <option key={key} value={key}>
+                      {t.automations.actions[key]}
                     </option>
                   ))}
                 </select>
@@ -249,14 +262,14 @@ export function AutomationsModule({
                   onClick={() => setIsModalOpen(false)}
                   className="h-10 rounded-xl bg-[#1A1A22] border border-zinc-700/80 text-xs font-medium text-[#D4D4D8] cursor-pointer"
                 >
-                  Cancelar
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   className="h-10 rounded-xl text-xs font-semibold text-white cursor-pointer"
                   style={{backgroundColor: 'var(--accent-color)'}}
                 >
-                  Salvar Regra
+                  {t.automations.saveRule}
                 </button>
               </div>
             </form>

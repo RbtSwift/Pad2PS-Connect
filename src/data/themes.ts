@@ -1,6 +1,12 @@
+export type NeonThemeId =
+  | 'neon-pink'
+  | 'ps2-blue'
+  | 'cyber-purple'
+  | 'matrix-green'
+  | 'gow-red';
+
 export interface NeonTheme {
-  id: string;
-  name: string;
+  id: NeonThemeId;
   hex: string;
   rgb: string;
 }
@@ -8,53 +14,47 @@ export interface NeonTheme {
 export const NEON_THEMES: NeonTheme[] = [
   {
     id: 'neon-pink',
-    name: 'Rosa Neon',
     hex: '#FF2E93',
     rgb: '255, 46, 147',
   },
   {
     id: 'ps2-blue',
-    name: 'Azul PS2',
     hex: '#3B82F6',
     rgb: '59, 130, 246',
   },
   {
     id: 'cyber-purple',
-    name: 'Roxo Cyberpunk',
     hex: '#A855F7',
     rgb: '168, 85, 247',
   },
   {
     id: 'matrix-green',
-    name: 'Verde Matrix',
     hex: '#10B981',
     rgb: '16, 185, 129',
   },
   {
     id: 'gow-red',
-    name: 'Vermelho Stark',
     hex: '#EF4444',
     rgb: '239, 68, 68',
   },
 ];
 
-export const DEFAULT_THEME_ID = 'neon-pink';
+export const DEFAULT_THEME_ID: NeonThemeId = 'neon-pink';
 
 export function getThemeById(id: string | null): NeonTheme {
   return NEON_THEMES.find((t) => t.id === id) ?? NEON_THEMES[0];
 }
 
 export function buildConnectFaviconDataUri(accentHex = '#FF2E93'): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <g transform="translate(-1.2 -1.2) scale(1.075)">
-    <path d="M8.8 10.2C6.4 10.2 4.8 12.1 4.4 14.8L3.4 20.6C3.1 22.6 4.4 24.2 6.1 24.2C7.6 24.2 8.7 22.8 9.6 20.8C10.2 19.4 10.9 19 11.9 19.6C12.8 20.2 14.1 20.5 16 20.5C17.9 20.5 19.2 20.2 20.1 19.6C21.1 19 21.8 19.4 22.4 20.8C23.3 22.8 24.4 24.2 25.9 24.2C27.6 24.2 28.9 22.6 28.6 20.6L27.6 14.8C27.2 12.1 25.6 10.2 23.2 10.2C21.6 10.2 20.6 11 19.5 11.2H12.5C11.4 11 10.4 10.2 8.8 10.2Z" fill="#121216" stroke="${accentHex}" stroke-width="1.65" stroke-linejoin="round"/>
-    <path d="M8.1 15.1H10.9M9.5 13.7V16.5" stroke="#FAFAFA" stroke-width="1.5" stroke-linecap="round"/>
-    <circle cx="22.5" cy="13.2" r="1.05" fill="#34D399"/>
-    <circle cx="24.2" cy="14.9" r="1.05" fill="#FB7185"/>
-    <circle cx="22.5" cy="16.6" r="1.05" fill="#60A5FA"/>
-    <circle cx="20.8" cy="14.9" r="1.05" fill="#F472B6"/>
-    <text x="16" y="18" text-anchor="middle" fill="#FAFAFA" font-family="Arial Black, sans-serif" font-weight="900" font-size="8.5">2</text>
-  </g>
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <rect x="2" y="2" width="36" height="36" rx="10" fill="#121216" stroke="${accentHex}" stroke-width="1.8"/>
+  <rect x="7.5" y="11" width="17" height="12.5" rx="2.6" fill="#0B0B0F" stroke="#FAFAFA" stroke-width="1.7"/>
+  <path d="M16 23.5V26.2M12.2 26.5H19.8" stroke="#A1A1AA" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="26.4" cy="13.4" r="1.2" fill="${accentHex}"/>
+  <path d="M26.4 10.4C28.1 10.4 29.4 11.7 29.4 13.4" stroke="#FAFAFA" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M26.4 7.5C29.7 7.5 32.3 10.1 32.3 13.4" stroke="${accentHex}" stroke-width="1.6" stroke-linecap="round"/>
+  <rect x="20.2" y="15.2" width="13.4" height="17.6" rx="3.4" fill="#121216"/>
+  <rect x="21.8" y="16.8" width="10.2" height="14.4" rx="2.5" fill="#0B0B0F" stroke="${accentHex}" stroke-width="1.8"/>
 </svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }

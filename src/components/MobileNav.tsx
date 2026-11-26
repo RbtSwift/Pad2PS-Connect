@@ -1,4 +1,5 @@
 import {FolderOpen, Home, LayoutGrid, Sliders} from 'lucide-react';
+import {useI18n} from '../i18n';
 import type {MobileTab} from '../types/connect';
 
 interface MobileNavProps {
@@ -7,28 +8,30 @@ interface MobileNavProps {
   unreadNotificationsCount?: number;
 }
 
-const MOBILE_TABS: Array<{
-  id: MobileTab;
-  label: string;
-  icon: typeof Home;
-}> = [
-  {id: 'home', label: 'Início', icon: Home},
-  {id: 'control', label: 'Controle', icon: Sliders},
-  {id: 'files', label: 'Arquivos', icon: FolderOpen},
-  {id: 'more', label: 'Mais', icon: LayoutGrid},
-];
-
 export function MobileNav({
   activeTab,
   onChangeTab,
   unreadNotificationsCount = 0,
 }: MobileNavProps) {
+  const {t} = useI18n();
+
+  const tabs: Array<{
+    id: MobileTab;
+    label: string;
+    icon: typeof Home;
+  }> = [
+    {id: 'home', label: t.nav.home, icon: Home},
+    {id: 'control', label: t.nav.control, icon: Sliders},
+    {id: 'files', label: t.nav.files, icon: FolderOpen},
+    {id: 'more', label: t.nav.more, icon: LayoutGrid},
+  ];
+
   return (
     <nav
-      aria-label="Navegação principal mobile"
+      aria-label={t.nav.ariaLabel}
       className="shrink-0 w-full bg-[#0E0E13]/95 backdrop-blur-md border-t border-zinc-800/90 px-2 py-1.5 grid grid-cols-4 gap-1"
     >
-      {MOBILE_TABS.map((tab) => {
+      {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = activeTab === tab.id;
         return (

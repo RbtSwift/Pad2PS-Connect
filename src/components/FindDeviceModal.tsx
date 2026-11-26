@@ -1,13 +1,16 @@
 import {BellRing, Square, Volume2} from 'lucide-react';
 import {useEffect} from 'react';
-import type {NetworkDevice} from '../types/connect';
+import {useI18n} from '../i18n';
+import type {Device} from '../types/connect';
 
 interface FindDeviceModalProps {
-  device: NetworkDevice | null;
+  device: Device | null;
   onStop: () => void;
 }
 
 export function FindDeviceModal({device, onStop}: FindDeviceModalProps) {
+  const {t, fmt} = useI18n();
+
   useEffect(() => {
     if (!device) {
       return;
@@ -110,13 +113,14 @@ export function FindDeviceModal({device, onStop}: FindDeviceModalProps) {
         <div className="space-y-1.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-emerald-400 inline-flex items-center justify-center gap-1.5">
             <Volume2 className="w-3.5 h-3.5" />
-            <span>Sinal sonoro ativo em volume máximo</span>
+            <span>{t.findDevice.activeSignal}</span>
           </p>
           <h3 id="find-device-title" className="font-display font-bold text-xl text-[#FAFAFA]">
-            Tocando em {device.name}
+            {fmt(t.findDevice.ringingOn, {name: device.name})}
           </h3>
           <p className="text-sm text-[#A1A1AA]">
-            O dispositivo está emitindo alerta contínuo na rede <span className="font-mono text-[#D4D4D8]">{device.ip}</span>.
+            {t.findDevice.alertDescPrefix}{' '}
+            <span className="font-mono text-[#D4D4D8]">{device.ip}</span>.
           </p>
         </div>
 
@@ -126,7 +130,7 @@ export function FindDeviceModal({device, onStop}: FindDeviceModalProps) {
           className="w-full h-14 rounded-2xl bg-red-600 hover:bg-red-500 active:scale-[0.99] text-white font-display font-bold text-base inline-flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(239,68,68,0.45)] transition-all cursor-pointer"
         >
           <Square className="w-5 h-5 fill-current" />
-          <span>Parar Alarme</span>
+          <span>{t.findDevice.stopAlarm}</span>
         </button>
       </div>
     </div>

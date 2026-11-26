@@ -1,4 +1,5 @@
 import {AlertTriangle, CheckCircle2, Info, X} from 'lucide-react';
+import {useI18n} from '../i18n';
 import type {ToastMessage} from '../types/connect';
 
 interface ToastStackProps {
@@ -7,6 +8,8 @@ interface ToastStackProps {
 }
 
 export function ToastStack({toasts, onDismiss}: ToastStackProps) {
+  const {t} = useI18n();
+
   if (toasts.length === 0) {
     return null;
   }
@@ -68,7 +71,7 @@ export function ToastStack({toasts, onDismiss}: ToastStackProps) {
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              aria-label="Fechar aviso"
+              aria-label={t.common.closeNotice}
               className="text-[#71717A] hover:text-white transition-colors cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />

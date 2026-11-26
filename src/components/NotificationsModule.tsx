@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {useState} from 'react';
+import {useI18n} from '../i18n';
 import type {NotificationItem} from '../types/connect';
 
 interface NotificationsModuleProps {
@@ -53,6 +54,7 @@ export function NotificationsModule({
   onDismissNotification,
   onQuickReply,
 }: NotificationsModuleProps) {
+  const {t, fmt} = useI18n();
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [expandedReplyId, setExpandedReplyId] = useState<string | null>(null);
 
@@ -70,11 +72,9 @@ export function NotificationsModule({
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Notificações e Chamadas
+            {t.notifications.title}
           </h3>
-          <p className="text-xs text-[#A1A1AA] truncate">
-            Espelhamento em tempo real via rede local
-          </p>
+          <p className="text-xs text-[#A1A1AA] truncate">{t.notifications.subtitle}</p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#A1A1AA] tabular-nums shrink-0">
@@ -104,11 +104,11 @@ export function NotificationsModule({
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[#FAFAFA] truncate">
               {incomingCallActive
-                ? 'Chamada recebida (Simulação local)'
-                : 'Nenhuma chamada ativa'}
+                ? t.notifications.incomingCallSim
+                : t.notifications.noActiveCall}
             </p>
             <p className="text-[11px] text-[#A1A1AA] truncate">
-              Pausar mídia automaticamente ao receber ligação
+              {t.notifications.autoPauseDesc}
             </p>
           </div>
         </div>
@@ -123,14 +123,14 @@ export function NotificationsModule({
                 : 'bg-[#181820] border-zinc-700/80 text-[#D4D4D8] hover:text-white'
             }`}
           >
-            {incomingCallActive ? 'Encerrar Chamada' : 'Simular Ligação'}
+            {incomingCallActive ? t.notifications.endCall : t.notifications.simulateCall}
           </button>
 
           <button
             type="button"
             role="switch"
             aria-checked={pauseMediaOnCall}
-            aria-label="Pausar mídia automaticamente ao receber ligação"
+            aria-label={t.notifications.autoPauseAria}
             onClick={onTogglePauseMediaOnCall}
             className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
               pauseMediaOnCall ? '' : 'bg-zinc-700'
@@ -150,9 +150,7 @@ export function NotificationsModule({
       <div className="space-y-2.5 max-h-[290px] overflow-y-auto pr-1">
         {notifications.length === 0 ? (
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800/80 p-6 text-center">
-            <p className="text-xs text-[#71717A]">
-              Nenhuma notificação recente
-            </p>
+            <p className="text-xs text-[#71717A]">{t.notifications.empty}</p>
           </div>
         ) : (
           notifications.map((item) => {
@@ -189,7 +187,7 @@ export function NotificationsModule({
                       </p>
                       {item.repliedText && (
                         <p className="text-[11px] text-emerald-400 mt-1.5 font-medium">
-                          Respondido: “{item.repliedText}”
+                          {fmt(t.notifications.repliedPrefix, {text: item.repliedText})}
                         </p>
                       )}
                     </div>
@@ -198,8 +196,8 @@ export function NotificationsModule({
                   <button
                     type="button"
                     onClick={() => onDismissNotification(item.id)}
-                    aria-label={`Dispensar notificação de ${item.sender}`}
-                    title="Dispensar"
+                    aria-label={fmt(t.notifications.dismissAria, {sender: item.sender})}
+                    title={t.notifications.dismissTitle}
                     className="w-8 h-8 rounded-lg bg-[#16161D] hover:bg-[#22222C] text-[#A1A1AA] hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -223,7 +221,7 @@ export function NotificationsModule({
                               [item.id]: e.target.value,
                             }))
                           }
-                          placeholder={`Responder no ${item.app}...`}
+                          placeholder={fmt(t.notifications.replyPlaceholder, {app: item.app})}
                           className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#121216] border border-zinc-700 focus:border-zinc-500 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
                         />
                         <button
@@ -233,7 +231,7 @@ export function NotificationsModule({
                           style={{backgroundColor: 'var(--accent-color)'}}
                         >
                           <Send className="w-3 h-3" />
-                          <span>Enviar</span>
+                          <span>{t.common.send}</span>
                         </button>
                       </form>
                     ) : (
@@ -242,7 +240,7 @@ export function NotificationsModule({
                         onClick={() => setExpandedReplyId(item.id)}
                         className="h-8 px-3 rounded-lg bg-[#16161E] hover:bg-[#20202B] border border-zinc-800 text-[11px] font-medium text-[#D4D4D8] hover:text-white transition-colors cursor-pointer"
                       >
-                        Resposta Rápida
+                        {t.notifications.quickReply}
                       </button>
                     )}
                   </div>

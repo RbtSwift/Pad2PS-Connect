@@ -138,3 +138,46 @@ input[type="range"].pad2ps-slider::-moz-range-thumb {
     animation: none;
   }
 }
+
+/* Dedicated Print Stylesheet for Pad2PS Connect Custom PDF Export */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+
+  #pad2ps-app-shell,
+  .pad2ps-no-print {
+    display: none !important;
+  }
+
+  #pad2ps-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #pad2ps-specs-print-sheet {
+    box-shadow: none !important;
+    border: 1px solid #e4e4e7 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    break-inside: avoid;
+  }
+}
+

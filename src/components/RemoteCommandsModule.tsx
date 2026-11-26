@@ -6,15 +6,18 @@ import {
   Plus,
   Power,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
+import {useI18n} from '../i18n';
 import type {RemoteCommand} from '../types/connect';
 
 interface RemoteCommandsModuleProps {
   commands: RemoteCommand[];
   onExecuteCommand: (command: RemoteCommand) => void;
   onAddCommand: (name: string, command: string) => void;
+  onDeleteCommand?: (id: string) => void;
 }
 
 function getCommandIcon(iconKey: RemoteCommand['iconKey']) {
@@ -38,7 +41,9 @@ export function RemoteCommandsModule({
   commands,
   onExecuteCommand,
   onAddCommand,
+  onDeleteCommand,
 }: RemoteCommandsModuleProps) {
+  const {t} = useI18n();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [cmdInput, setCmdInput] = useState('');
@@ -69,10 +74,10 @@ export function RemoteCommandsModule({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-              Comandos Remotos
+              {t.remoteCommands.title}
             </h3>
             <p className="text-xs text-[#A1A1AA] truncate">
-              Ações rápidas executadas no host conectado
+              {t.remoteCommands.subtitle}
             </p>
           </div>
 
@@ -86,7 +91,7 @@ export function RemoteCommandsModule({
             }}
           >
             <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-            <span>Novo Comando</span>
+            <span>{t.remoteCommands.newCommand}</span>
           </button>
         </div>
 
@@ -95,10 +100,10 @@ export function RemoteCommandsModule({
             <Terminal className="w-6 h-6 mx-auto text-[#71717A]" />
             <div className="space-y-1">
               <p className="text-xs font-semibold text-[#D4D4D8]">
-                Nenhum comando remoto cadastrado
+                {t.remoteCommands.emptyTitle}
               </p>
               <p className="text-[11px] text-[#71717A]">
-                Adicione scripts ou atalhos de sistema para executar rapidamente no dispositivo conectado.
+                {t.remoteCommands.emptyDesc}
               </p>
             </div>
             <button
@@ -107,7 +112,7 @@ export function RemoteCommandsModule({
               className="h-9 px-3.5 rounded-lg bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" style={{color: 'var(--accent-color)'}} />
-              <span>Adicionar Comando</span>
+              <span>{t.remoteCommands.addCommand}</span>
             </button>
           </div>
         ) : (
@@ -115,37 +120,52 @@ export function RemoteCommandsModule({
             {commands.map((item) => {
               const Icon = getCommandIcon(item.iconKey);
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => onExecuteCommand(item)}
-                  className={`group text-left rounded-xl bg-[#0B0B0F] hover:bg-[#16161F] border p-3.5 flex items-center gap-3 transition-all active:scale-[0.99] cursor-pointer ${
+                  className={`rounded-xl bg-[#0B0B0F] hover:bg-[#16161F] border p-3 flex items-center gap-2.5 transition-all ${
                     item.danger
                       ? 'border-red-500/25 hover:border-red-500/45'
                       : 'border-zinc-800/90 hover:border-zinc-700'
                   }`}
                 >
-                  <div
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                      item.danger
-                        ? 'bg-red-500/10 border-red-500/30 text-red-400'
-                        : 'bg-[#14141B] border-zinc-800'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => onExecuteCommand(item)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left active:scale-[0.99] cursor-pointer"
                   >
-                    <Icon
-                      className="w-4 h-4"
-                      style={!item.danger ? {color: 'var(--accent-color)'} : undefined}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-[#FAFAFA] truncate">
-                      {item.name}
-                    </p>
-                    <p className="text-[11px] font-mono text-[#71717A] truncate mt-0.5">
-                      {item.command}
-                    </p>
-                  </div>
-                </button>
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                        item.danger
+                          ? 'bg-red-500/10 border-red-500/30 text-red-400'
+                          : 'bg-[#14141B] border-zinc-800'
+                      }`}
+                    >
+                      <Icon
+                        className="w-4 h-4"
+                        style={!item.danger ? {color: 'var(--accent-color)'} : undefined}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#FAFAFA] truncate">
+                        {item.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#71717A] truncate mt-0.5">
+                        {item.command}
+                      </p>
+                    </div>
+                  </button>
+
+                  {onDeleteCommand && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCommand(item.id)}
+                      aria-label={t.automations.deleteAria}
+                      className="w-8 h-8 rounded-lg bg-[#16161E] hover:bg-red-500/15 text-[#71717A] hover:text-red-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -168,12 +188,12 @@ export function RemoteCommandsModule({
           >
             <div className="flex items-center justify-between gap-2">
               <h4 id="new-cmd-modal-title" className="font-display font-bold text-base text-[#FAFAFA]">
-                Cadastrar Novo Comando
+                {t.remoteCommands.modalTitle}
               </h4>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                aria-label="Fechar"
+                aria-label={t.common.close}
                 className="w-8 h-8 rounded-lg bg-[#1A1A22] text-[#A1A1AA] hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -183,28 +203,28 @@ export function RemoteCommandsModule({
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#D4D4D8]">
-                  Nome do Atalho
+                  {t.remoteCommands.nameLabel}
                 </label>
                 <input
                   type="text"
                   required
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
-                  placeholder="Ex: Abrir PCSX2 em Tela Cheia"
+                  placeholder={t.remoteCommands.namePlaceholder}
                   className="w-full h-10 px-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#D4D4D8]">
-                  Comando Shell
+                  {t.remoteCommands.shellLabel}
                 </label>
                 <input
                   type="text"
                   required
                   value={cmdInput}
                   onChange={(e) => setCmdInput(e.target.value)}
-                  placeholder="Ex: flatpak run net.pcsx2.PCSX2 -fullscreen"
+                  placeholder={t.remoteCommands.shellPlaceholder}
                   className="w-full h-10 px-3 rounded-xl bg-[#0B0B0F] border border-zinc-800 focus:border-zinc-600 focus:outline-none font-mono text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
                 />
               </div>
@@ -215,14 +235,14 @@ export function RemoteCommandsModule({
                   onClick={() => setIsModalOpen(false)}
                   className="h-10 rounded-xl bg-[#1A1A22] border border-zinc-700/80 text-xs font-medium text-[#D4D4D8] cursor-pointer"
                 >
-                  Cancelar
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   className="h-10 rounded-xl text-xs font-semibold text-white cursor-pointer"
                   style={{backgroundColor: 'var(--accent-color)'}}
                 >
-                  Salvar Comando
+                  {t.remoteCommands.saveCommand}
                 </button>
               </div>
             </form>

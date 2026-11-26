@@ -13,13 +13,12 @@ import {
   DEFAULT_THEME_ID,
   getThemeById,
 } from './data/themes';
+import {useI18n} from './i18n';
 import {DesktopLayout} from './layouts/DesktopLayout';
 import {MobileLayout} from './layouts/MobileLayout';
+import {connectService} from './services/connectService';
 import {
-  DEFAULT_ENABLED_PLUGINS,
-  INITIAL_AUTOMATION_RULES,
   INITIAL_CLIPBOARD_TEXT,
-  INITIAL_COMMANDS,
   INITIAL_DEVICES,
   INITIAL_MEDIA_STATE,
   INITIAL_NOTIFICATIONS,
@@ -28,8 +27,12 @@ import {
   INITIAL_TRANSFERS,
   detectLocalHostInfo,
   generateSessionPairingCode,
+  type AutomationActionKey,
   type AutomationRule,
+  type AutomationTriggerKey,
   type Device,
+  type DeviceSpecs,
+  type GeneralSettings,
   type HostMachineInfo,
   type MediaTrackState,
   type MobileTab,
@@ -61,12 +64,31 @@ function useIsMobileViewport(): boolean {
 }
 
 export default function App() {
+  const {t, fmt} = useI18n();
   const isMobile = useIsMobileViewport();
   const [mobileTab, setMobileTab] = useState<MobileTab>('home');
-  const [themeId, setThemeId] = useState<string>(DEFAULT_THEME_ID);
+
+  // Persisted Preferences (via connectService / localStorage)
+  const [themeId, setThemeId] = useState<string>(() =>
+    connectService.loadThemeId(DEFAULT_THEME_ID)
+  );
+  const [generalSettings, setGeneralSettings] = useState<GeneralSettings>(() =>
+    connectService.loadGeneralSettings()
+  );
+  const [enabledPlugins, setEnabledPlugins] = useState<Record<PluginId, boolean>>(() =>
+    connectService.loadEnabledPlugins()
+  );
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() =>
+    connectService.loadAutomations()
+  );
+  const [commands, setCommands] = useState<RemoteCommand[]>(() =>
+    connectService.loadRemoteCommands()
+  );
 
   // Dynamic Host Identity & Ephemeral Session Code
-  const [hostInfo, setHostInfo] = useState<HostMachineInfo>(() => detectLocalHostInfo());
+  const [hostInfo, setHostInfo] = useState<HostMachineInfo>(() =>
+    detectLocalHostInfo(connectService.loadGeneralSettings().deviceName)
+  );
   const sessionCode = useMemo(() => generateSessionPairingCode(), []);
 
   // Zero-Data Device Roster
@@ -80,10 +102,9 @@ export default function App() {
   const [pairingMode, setPairingMode] = useState<PairingModalMode>('code');
   const [alarmTarget, setAlarmTarget] = useState<Device | null>(null);
   const [isPluginsModalOpen, setIsPluginsModalOpen] = useState(false);
+  const [settingsModalTab, setSettingsModalTab] = useState<'general' | 'modules'>('general');
 
   // Modules & Feature State (Zero-Data Initial State)
-  const [enabledPlugins, setEnabledPlugins] =
-    useState<Record<PluginId, boolean>>(DEFAULT_ENABLED_PLUGINS);
   const [transfers, setTransfers] = useState<TransferItem[]>(INITIAL_TRANSFERS);
   const [clipboardText, setClipboardText] = useState(INITIAL_CLIPBOARD_TEXT);
   const [clipboardAutoSync, setClipboardAutoSync] = useState(true);
@@ -93,14 +114,10 @@ export default function App() {
   const [smsConversations, setSmsConversations] = useState<SmsConversation[]>(
     INITIAL_SMS_CONVERSATIONS
   );
-  const [automationRules, setAutomationRules] = useState<AutomationRule[]>(
-    INITIAL_AUTOMATION_RULES
-  );
   const [pauseMediaOnCall, setPauseMediaOnCall] = useState(true);
   const [incomingCallActive, setIncomingCallActive] = useState(false);
   const wasPlayingBeforeCallRef = useRef(false);
 
-  const [commands, setCommands] = useState<RemoteCommand[]>(INITIAL_COMMANDS);
   const [remoteFiles] = useState<RemoteFsEntry[]>(INITIAL_REMOTE_FILES);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -108,32 +125,56 @@ export default function App() {
 
   useEffect(() => {
     applyNeonThemeToDocument(activeTheme);
+    connectService.saveThemeId(activeTheme.id);
   }, [activeTheme]);
 
-  // Keep network online/offline status synchronized with browser navigator.onLine
+  // Keep localStorage synced when automations, commands, plugins, or general settings change
   useEffect(() => {
-    const syncNetworkState = () => setHostInfo(detectLocalHostInfo());
+    connectService.saveAutomations(automationRules);
+  }, [automationRules]);
+
+  useEffect(() => {
+    connectService.saveRemoteCommands(commands);
+  }, [commands]);
+
+  useEffect(() => {
+    connectService.saveEnabledPlugins(enabledPlugins);
+  }, [enabledPlugins]);
+
+  // Keep host info synced with custom deviceName & navigator.onLine
+  useEffect(() => {
+    const syncNetworkState = () =>
+      setHostInfo(detectLocalHostInfo(generalSettings.deviceName));
+    syncNetworkState();
     window.addEventListener('online', syncNetworkState);
     window.addEventListener('offline', syncNetworkState);
     return () => {
       window.removeEventListener('online', syncNetworkState);
       window.removeEventListener('offline', syncNetworkState);
     };
-  }, []);
+  }, [generalSettings.deviceName]);
 
   const pushToast = useCallback(
-    (title: string, detail?: string, tone: ToastMessage['tone'] = 'accent') => {
+    (
+      title: string,
+      detail?: string,
+      tone: ToastMessage['tone'] = 'accent',
+      withChime = false
+    ) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.slice(-3), {id, title, detail, tone}]);
+      if (withChime) {
+        connectService.playSubtleNotificationChime(generalSettings.soundNotifications);
+      }
       window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
+        setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
       }, 3600);
     },
-    []
+    [generalSettings.soundNotifications]
   );
 
   const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
   }, []);
 
   // Live media progress tick when playing
@@ -154,7 +195,7 @@ export default function App() {
 
   // Animate any active file transfers from 0 -> 100%
   useEffect(() => {
-    const hasSending = transfers.some((t) => t.status === 'sending');
+    const hasSending = transfers.some((tr) => tr.status === 'sending');
     if (!hasSending) return;
 
     const timer = window.setInterval(() => {
@@ -176,28 +217,72 @@ export default function App() {
   const selectedDevice: Device | null =
     devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
 
-  const targetLabel = selectedDevice?.name ?? 'Dispositivo na rede local';
+  const targetLabel = selectedDevice?.name ?? t.common.unknownTarget;
+
+  // Device Specifications (local & connected peer via connectService)
+  const [localSpecs, setLocalSpecs] = useState<DeviceSpecs>(() =>
+    connectService.getLocalSpecs(hostInfo, t.brand.hostDefaultName)
+  );
+  const [remoteSpecs, setRemoteSpecs] = useState<DeviceSpecs | null>(() =>
+    connectService.requestRemoteSpecs(selectedDevice)
+  );
+
+  useEffect(() => {
+    setLocalSpecs(connectService.getLocalSpecs(hostInfo, t.brand.hostDefaultName));
+  }, [hostInfo, t.brand.hostDefaultName]);
+
+  useEffect(() => {
+    setRemoteSpecs(connectService.requestRemoteSpecs(selectedDevice));
+  }, [selectedDevice]);
+
+  const handleRefreshSpecs = (scope: 'local' | 'remote') => {
+    if (scope === 'local') {
+      setLocalSpecs(connectService.getLocalSpecs(hostInfo, t.brand.hostDefaultName));
+    } else {
+      setRemoteSpecs(connectService.requestRemoteSpecs(selectedDevice));
+    }
+    const targetName =
+      scope === 'local'
+        ? hostInfo.customName || t.brand.hostDefaultName
+        : selectedDevice?.name ?? t.common.unknownTarget;
+    pushToast(
+      t.toasts.specsRefreshedTitle,
+      fmt(t.toasts.specsRefreshedDetail, {name: targetName}),
+      'accent'
+    );
+  };
+
+  // General & Modules Settings
+  const handleOpenSettings = (tab: 'general' | 'modules') => {
+    setSettingsModalTab(tab);
+    setIsPluginsModalOpen(true);
+  };
+
+  const handleUpdateGeneralSettings = (next: GeneralSettings) => {
+    setGeneralSettings(next);
+    connectService.saveGeneralSettings(next);
+    setHostInfo(detectLocalHostInfo(next.deviceName));
+    pushToast(t.toasts.settingsSavedTitle, t.toasts.settingsSavedDetail, 'success');
+  };
 
   // LAN Discovery Scan
   const handleScanDevices = () => {
     if (isScanning) return;
     setIsScanning(true);
-    window.setTimeout(() => {
+    connectService.scanNetwork(devices, (discovered) => {
       setIsScanning(false);
-      if (devices.length === 0) {
-        pushToast(
-          'Nenhum dispositivo encontrado na rede local',
-          'Certifique-se de que ambos estão conectados no mesmo Wi-Fi.',
-          'warning'
-        );
+      if (discovered.length === 0) {
+        pushToast(t.toasts.scanNoneTitle, t.toasts.scanNoneDetail, 'warning');
       } else {
+        const reachable = discovered.filter((d) => d.state !== 'offline').length;
         pushToast(
-          'Varredura LAN concluída',
-          `${devices.filter((d) => d.state !== 'offline').length} dispositivos alcançáveis na rede Wi-Fi.`,
-          'success'
+          t.toasts.scanDoneTitle,
+          fmt(t.toasts.scanDoneDetail, {count: reachable}),
+          'success',
+          true
         );
       }
-    }, 1300);
+    });
   };
 
   // Pairing & QR Code flow
@@ -205,6 +290,7 @@ export default function App() {
     device: Device,
     mode: PairingModalMode = 'code'
   ) => {
+    connectService.requestPairing(device, mode);
     setPairingMode(mode);
     setPairingTarget(device);
     setIsPairingModalOpen(true);
@@ -225,60 +311,53 @@ export default function App() {
   };
 
   const handleAcceptPairing = (device: Device) => {
-    setDevices((prev) =>
-      prev.map((d) =>
-        d.id === device.id
-          ? {
-              ...d,
-              state: 'connected',
-            }
-          : d
-      )
-    );
-    setSelectedDeviceId(device.id);
+    const connected = connectService.acceptPairing(device);
+    setDevices((prev) => prev.map((d) => (d.id === connected.id ? connected : d)));
+    setSelectedDeviceId(connected.id);
     setIsPairingModalOpen(false);
     setPairingTarget(null);
     pushToast(
-      `Pareado com ${device.name}`,
-      `Chave criptográfica confirmada (${device.ip}).`,
-      'success'
+      fmt(t.toasts.pairedTitle, {name: connected.name}),
+      fmt(t.toasts.pairedDetail, {ip: connected.ip}),
+      'success',
+      true
     );
   };
 
   const handleRejectPairing = (device: Device) => {
+    connectService.rejectPairing(device);
     setIsPairingModalOpen(false);
     setPairingTarget(null);
-    pushToast('Pareamento recusado', `Solicitação de ${device.name} cancelada.`, 'warning');
+    pushToast(
+      t.toasts.pairRejectedTitle,
+      fmt(t.toasts.pairRejectedDetail, {name: device.name}),
+      'warning'
+    );
   };
 
   const handleUnpair = (device: Device) => {
-    setDevices((prev) =>
-      prev.map((d) =>
-        d.id === device.id
-          ? {
-              ...d,
-              state: 'available',
-            }
-          : d
-      )
-    );
+    const unpaired = connectService.unpairDevice(device);
+    setDevices((prev) => prev.map((d) => (d.id === unpaired.id ? unpaired : d)));
     pushToast(
-      'Dispositivo despareado',
-      `${device.name} foi removido da lista de confiança.`,
+      t.toasts.unpairedTitle,
+      fmt(t.toasts.unpairedDetail, {name: device.name}),
       'warning'
     );
   };
 
   // Ping & Find Device
   const handlePing = (device: Device) => {
+    connectService.sendPing(device);
     pushToast(
-      `Ping enviado para ${device.name}`,
-      'Aguardando resposta na rede local.',
-      'accent'
+      fmt(t.toasts.pingTitle, {name: device.name}),
+      t.toasts.pingDetail,
+      'accent',
+      true
     );
   };
 
   const handleFindDevice = (device: Device) => {
+    connectService.ringDevice(device);
     setAlarmTarget(device);
   };
 
@@ -302,14 +381,16 @@ export default function App() {
       presentation: true,
       fileBrowser: true,
       automations: true,
+      deviceSpecs: true,
     });
-    pushToast('Todos os módulos ativados', undefined, 'success');
+    pushToast(t.toasts.allModulesEnabled, undefined, 'success');
   };
 
   // File & URL Transfer
   const handleSendFiles = (
     files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>
   ) => {
+    connectService.sendFiles(selectedDevice, files);
     const newItems: TransferItem[] = files.map((file, idx) => ({
       id: `tr-${Date.now()}-${idx}`,
       name: file.name,
@@ -318,41 +399,45 @@ export default function App() {
       direction: 'sent',
       status: 'sending',
       progress: 16,
-      timestamp: 'Agora mesmo',
+      timestamp: t.common.now,
       targetPath: '~/Downloads/Pad2PS Connect',
     }));
     setTransfers((prev) => [...newItems, ...prev]);
+    const unit = files.length === 1 ? t.toasts.fileSingular : t.toasts.filePlural;
     pushToast(
-      `Enviando ${files.length} ${files.length === 1 ? 'arquivo' : 'arquivos'}`,
-      `Destino: ${targetLabel}`,
-      'accent'
+      fmt(t.toasts.sendingFilesTitle, {count: files.length, unit}),
+      fmt(t.toasts.sendingFilesDetail, {target: targetLabel}),
+      'accent',
+      true
     );
   };
 
   const handleSendUrl = (rawUrl: string) => {
     const formatted = rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`;
+    connectService.sendUrl(selectedDevice, formatted);
     const item: TransferItem = {
       id: `tr-url-${Date.now()}`,
       name: formatted,
       fileType: 'url',
-      sizeLabel: 'Link URL',
+      sizeLabel: t.fileTransfer.linkUrlSize,
       direction: 'sent',
       status: 'completed',
       progress: 100,
-      timestamp: 'Agora mesmo',
-      targetPath: 'Navegador padrão',
+      timestamp: t.common.now,
+      targetPath: t.fileTransfer.defaultBrowserPath,
     };
     setTransfers((prev) => [item, ...prev]);
     pushToast(
-      `Link enviado para ${targetLabel}`,
-      `Abrindo ${formatted} no navegador remoto.`,
-      'success'
+      fmt(t.toasts.linkSentTitle, {target: targetLabel}),
+      fmt(t.toasts.linkSentDetail, {url: formatted}),
+      'success',
+      true
     );
   };
 
   const handleOpenFolder = (item: TransferItem) => {
     pushToast(
-      'Pasta de destino',
+      t.toasts.folderTitle,
       `${item.targetPath ?? '~/Downloads/Pad2PS Connect'} (${item.name})`,
       'accent'
     );
@@ -371,51 +456,73 @@ export default function App() {
     } catch {
       // Fallback gracefully inside sandboxed iframes
     }
-    pushToast('Copiado para a área de transferência', text, 'success');
+    pushToast(t.toasts.copiedTitle, text, 'success');
   };
 
   const handlePushClipboard = (text: string) => {
+    connectService.syncClipboard(selectedDevice, text);
     setClipboardText(text);
     pushToast(
-      'Área de transferência atualizada',
+      t.toasts.clipboardUpdatedTitle,
       selectedDevice
-        ? `Sincronizado com ${selectedDevice.name}.`
-        : 'Pronto para sincronizar na rede local.',
+        ? fmt(t.toasts.clipboardUpdatedDetailPeer, {name: selectedDevice.name})
+        : t.toasts.clipboardUpdatedDetailIdle,
       'success'
     );
   };
 
   // Touchpad / Keyboard
   const handleRemoteAction = (actionLabel: string) => {
-    pushToast('Entrada remota', `${actionLabel} → ${targetLabel}`, 'accent');
+    connectService.sendTouchpadAction(selectedDevice, actionLabel);
+    pushToast(t.toasts.remoteInputTitle, `${actionLabel} → ${targetLabel}`, 'accent');
   };
 
   const handleSendRemoteText = (text: string) => {
-    pushToast('Texto digitado remotamente', `"${text}" enviado para ${targetLabel}`, 'success');
+    connectService.sendRemoteText(selectedDevice, text);
+    pushToast(
+      t.toasts.remoteTextTitle,
+      fmt(t.toasts.remoteTextDetail, {text, target: targetLabel}),
+      'success'
+    );
   };
 
-  // MPRIS Media Controls (standby unless active track exists)
+  // MPRIS Media Controls
   const handleTogglePlay = () => {
     if (!media.title.trim()) return;
-    setMedia((prev) => ({...prev, isPlaying: !prev.isPlaying}));
+    const nextPlaying = !media.isPlaying;
+    connectService.controlMedia(selectedDevice, nextPlaying ? 'play' : 'pause');
+    setMedia((prev) => ({...prev, isPlaying: nextPlaying}));
   };
 
   const handlePrevTrack = () => {
     if (!media.title.trim()) return;
-    pushToast('Controle MPRIS', 'Solicitação de faixa anterior enviada.', 'accent');
+    connectService.controlMedia(selectedDevice, 'prev');
+    pushToast(t.toasts.mprisTitle, t.toasts.mprisPrev, 'accent');
   };
 
   const handleNextTrack = () => {
     if (!media.title.trim()) return;
-    pushToast('Controle MPRIS', 'Solicitação de próxima faixa enviada.', 'accent');
+    connectService.controlMedia(selectedDevice, 'next');
+    pushToast(t.toasts.mprisTitle, t.toasts.mprisNext, 'accent');
+  };
+
+  const handleSeekMedia = (pos: number) => {
+    connectService.controlMedia(selectedDevice, 'seek', pos);
+    setMedia((prev) => ({...prev, positionSec: pos}));
   };
 
   const handleVolumeChange = (volume: number) => {
+    connectService.controlMedia(selectedDevice, 'volume', volume);
     setMedia((prev) => ({
       ...prev,
       volume,
       muted: volume === 0,
     }));
+  };
+
+  const handleToggleMute = () => {
+    connectService.controlMedia(selectedDevice, 'mute');
+    setMedia((prev) => ({...prev, muted: !prev.muted}));
   };
 
   // Notifications & Call Auto-Pause
@@ -429,23 +536,19 @@ export default function App() {
       if (pauseMediaOnCall && media.isPlaying) {
         wasPlayingBeforeCallRef.current = true;
         setMedia((prev) => ({...prev, isPlaying: false}));
-        pushToast(
-          'Ligação recebida · Mídia pausada',
-          'Reprodução MPRIS pausada automaticamente durante a chamada.',
-          'warning'
-        );
+        pushToast(t.toasts.callPausedTitle, t.toasts.callPausedDetail, 'warning', true);
       } else {
         wasPlayingBeforeCallRef.current = false;
-        pushToast('Chamada recebida', 'Simulação local de chamada ativa.', 'accent');
+        pushToast(t.toasts.callReceivedTitle, t.toasts.callReceivedDetail, 'accent', true);
       }
     } else {
       setIncomingCallActive(false);
       if (pauseMediaOnCall && wasPlayingBeforeCallRef.current) {
         setMedia((prev) => ({...prev, isPlaying: true}));
         wasPlayingBeforeCallRef.current = false;
-        pushToast('Chamada encerrada', 'Mídia retomada automaticamente.', 'success');
+        pushToast(t.toasts.callEndedTitle, t.toasts.callEndedResumed, 'success');
       } else {
-        pushToast('Chamada encerrada', undefined, 'accent');
+        pushToast(t.toasts.callEndedTitle, undefined, 'accent');
       }
     }
   };
@@ -458,11 +561,12 @@ export default function App() {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? {...n, repliedText: replyText} : n))
     );
-    pushToast('Resposta rápida enviada', `"${replyText}"`, 'success');
+    pushToast(t.toasts.quickReplyTitle, `"${replyText}"`, 'success', true);
   };
 
   // SMS Center
   const handleSendSms = (conversationId: string, text: string) => {
+    connectService.sendSms(selectedDevice, conversationId, text);
     const now = new Date();
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
@@ -481,10 +585,11 @@ export default function App() {
           : conv
       )
     );
-    pushToast('SMS enviado', text, 'success');
+    pushToast(t.toasts.smsSentTitle, text, 'success', true);
   };
 
   const handleStartNewSms = (recipient: string, text: string): string => {
+    connectService.startNewSms(selectedDevice, recipient, text);
     const id = `sms-${Date.now()}`;
     const now = new Date();
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(
@@ -497,11 +602,11 @@ export default function App() {
       messages: [{id: `m-${Date.now()}`, sender: 'me', text, time}],
     };
     setSmsConversations((prev) => [created, ...prev]);
-    pushToast(`SMS enviado para ${recipient}`, text, 'success');
+    pushToast(fmt(t.toasts.smsSentNewTitle, {recipient}), text, 'success', true);
     return id;
   };
 
-  // Context Automation Rules
+  // Context Automation Rules (Persisted via connectService)
   const handleToggleRule = (id: string) => {
     setAutomationRules((prev) =>
       prev.map((rule) => (rule.id === id ? {...rule, enabled: !rule.enabled} : rule))
@@ -509,58 +614,73 @@ export default function App() {
   };
 
   const handleAddRule = (
-    triggerKey: string,
-    triggerLabel: string,
-    actionKey: string,
-    actionLabel: string
+    triggerKey: AutomationTriggerKey,
+    actionKey: AutomationActionKey
   ) => {
     const newRule: AutomationRule = {
       id: `rule-${Date.now()}`,
       triggerKey,
-      triggerLabel,
       actionKey,
-      actionLabel,
       enabled: true,
-      lastTriggered: 'Recém criada',
+      lastTriggeredKey: 'newly_created',
     };
     setAutomationRules((prev) => [newRule, ...prev]);
-    pushToast('Regra de automação criada', `Quando ${triggerLabel} → ${actionLabel}`, 'success');
+    pushToast(
+      t.toasts.ruleCreatedTitle,
+      `${t.automations.whenLabel} ${t.automations.triggers[triggerKey]} → ${t.automations.actions[actionKey]}`,
+      'success'
+    );
   };
 
   const handleDeleteRule = (id: string) => {
     setAutomationRules((prev) => prev.filter((r) => r.id !== id));
-    pushToast('Regra removida', undefined, 'warning');
+    pushToast(t.toasts.ruleRemovedTitle, undefined, 'warning');
   };
 
   const handleTestRule = (rule: AutomationRule) => {
     setAutomationRules((prev) =>
-      prev.map((r) => (r.id === rule.id ? {...r, lastTriggered: 'Testada agora mesmo'} : r))
+      prev.map((r) => (r.id === rule.id ? {...r, lastTriggeredKey: 'tested_now'} : r))
     );
+    const actionLabel =
+      t.automations.actions[rule.actionKey as AutomationActionKey] ??
+      rule.actionLabel ??
+      rule.actionKey;
+
     if (rule.actionKey === 'pause_media') {
       setMedia((prev) => ({...prev, isPlaying: false}));
-      pushToast('Regra executada', rule.actionLabel, 'warning');
+      pushToast(t.toasts.ruleExecutedTitle, actionLabel, 'warning', true);
     } else if (rule.actionKey === 'mute_volume') {
       setMedia((prev) => ({...prev, muted: true}));
-      pushToast('Regra executada', rule.actionLabel, 'warning');
+      pushToast(t.toasts.ruleExecutedTitle, actionLabel, 'warning', true);
     } else if (rule.actionKey === 'desktop_alert') {
-      pushToast('Alerta de automação', `${targetLabel}: bateria abaixo de 15%.`, 'warning');
+      pushToast(
+        t.toasts.ruleBatteryTitle,
+        fmt(t.toasts.ruleBatteryDetail, {target: targetLabel}),
+        'warning',
+        true
+      );
     } else if (rule.actionKey === 'sync_clipboard') {
       pushToast(
-        'Regra executada',
-        clipboardText ? `Área de transferência sincronizada: ${clipboardText}` : 'Área de transferência vazia.',
-        'success'
+        t.toasts.ruleExecutedTitle,
+        clipboardText
+          ? fmt(t.toasts.ruleClipboardSynced, {text: clipboardText})
+          : t.toasts.ruleClipboardEmpty,
+        'success',
+        true
       );
     } else {
-      pushToast('Regra executada', rule.actionLabel, 'success');
+      pushToast(t.toasts.ruleExecutedTitle, actionLabel, 'success', true);
     }
   };
 
-  // Remote Commands
+  // Remote Commands (Persisted via connectService)
   const handleExecuteCommand = (command: RemoteCommand) => {
+    connectService.executeRemoteCommand(selectedDevice, command);
     pushToast(
-      `Comando executado: ${command.name}`,
+      fmt(t.toasts.commandExecutedTitle, {name: command.name}),
       `$ ${command.command}`,
-      command.danger ? 'warning' : 'success'
+      command.danger ? 'warning' : 'success',
+      true
     );
   };
 
@@ -572,16 +692,26 @@ export default function App() {
       iconKey: 'terminal',
     };
     setCommands((prev) => [...prev, next]);
-    pushToast('Comando salvo', `${name} adicionado à grade rápida.`, 'success');
+    pushToast(
+      t.toasts.commandSavedTitle,
+      fmt(t.toasts.commandSavedDetail, {name}),
+      'success'
+    );
+  };
+
+  const handleDeleteCommand = (id: string) => {
+    setCommands((prev) => prev.filter((c) => c.id !== id));
   };
 
   // Presentation Slides
   const handleSlideChange = (slideNumber: number) => {
-    pushToast('Controle de Apresentação', `Slide ${slideNumber}.`, 'accent');
+    connectService.sendPresentationSlide(selectedDevice, slideNumber);
+    pushToast(t.toasts.slideTitle, fmt(t.toasts.slideDetail, {num: slideNumber}), 'accent');
   };
 
   // SFTP Remote File Download
   const handleDownloadRemoteFile = (entry: RemoteFsEntry, fullPath: string) => {
+    connectService.downloadRemoteFile(selectedDevice, entry, fullPath);
     const newTransfer: TransferItem = {
       id: `tr-sftp-${Date.now()}`,
       name: entry.name,
@@ -590,19 +720,23 @@ export default function App() {
       direction: 'received',
       status: 'sending',
       progress: 20,
-      timestamp: 'Agora mesmo',
+      timestamp: t.common.now,
       targetPath: '~/Downloads/Pad2PS Connect',
     };
     setTransfers((prev) => [newTransfer, ...prev]);
     pushToast(
-      'Baixando via SFTP',
+      t.toasts.sftpDownloadTitle,
       `${fullPath} → ~/Downloads/Pad2PS Connect`,
-      'accent'
+      'accent',
+      true
     );
   };
 
   return (
-    <div className="h-screen h-[100dvh] w-full flex flex-col overflow-hidden bg-[#09090B] text-[#FAFAFA]">
+    <div
+      id="pad2ps-app-shell"
+      className="h-screen h-[100dvh] w-full flex flex-col overflow-hidden bg-[#09090B] text-[#FAFAFA]"
+    >
       {isMobile ? (
         <MobileLayout
           hostInfo={hostInfo}
@@ -622,6 +756,8 @@ export default function App() {
           incomingCallActive={incomingCallActive}
           commands={commands}
           remoteFiles={remoteFiles}
+          localSpecs={localSpecs}
+          remoteSpecs={remoteSpecs}
           onChangeTab={setMobileTab}
           onSelectDevice={setSelectedDeviceId}
           onScanDevices={handleScanDevices}
@@ -629,7 +765,8 @@ export default function App() {
           onOpenScanQr={handleOpenMobileQrScan}
           onPing={handlePing}
           onFindDevice={handleFindDevice}
-          onOpenPluginSettings={() => setIsPluginsModalOpen(true)}
+          onOpenGeneralSettings={() => handleOpenSettings('general')}
+          onOpenPluginSettings={() => handleOpenSettings('modules')}
           onUnpair={handleUnpair}
           onSendFiles={handleSendFiles}
           onSendUrl={handleSendUrl}
@@ -642,9 +779,9 @@ export default function App() {
           onTogglePlay={handleTogglePlay}
           onPrevTrack={handlePrevTrack}
           onNextTrack={handleNextTrack}
-          onSeekMedia={(pos) => setMedia((prev) => ({...prev, positionSec: pos}))}
+          onSeekMedia={handleSeekMedia}
           onVolumeChange={handleVolumeChange}
-          onToggleMute={() => setMedia((prev) => ({...prev, muted: !prev.muted}))}
+          onToggleMute={handleToggleMute}
           onTogglePauseMediaOnCall={handleTogglePauseMediaOnCall}
           onSimulateCall={handleSimulateCall}
           onDismissNotification={handleDismissNotification}
@@ -657,8 +794,11 @@ export default function App() {
           onTestRule={handleTestRule}
           onExecuteCommand={handleExecuteCommand}
           onAddCommand={handleAddCommand}
+          onDeleteCommand={handleDeleteCommand}
           onSlideChange={handleSlideChange}
           onDownloadRemoteFile={handleDownloadRemoteFile}
+          onRefreshSpecs={handleRefreshSpecs}
+          onNotify={(title, detail, tone) => pushToast(title, detail, tone, true)}
         />
       ) : (
         <DesktopLayout
@@ -678,13 +818,16 @@ export default function App() {
           incomingCallActive={incomingCallActive}
           commands={commands}
           remoteFiles={remoteFiles}
+          localSpecs={localSpecs}
+          remoteSpecs={remoteSpecs}
           onSelectDevice={setSelectedDeviceId}
           onScanDevices={handleScanDevices}
           onRequestPairing={handleRequestPairing}
           onOpenQrPairing={handleOpenDesktopQrPairing}
           onPing={handlePing}
           onFindDevice={handleFindDevice}
-          onOpenPluginSettings={() => setIsPluginsModalOpen(true)}
+          onOpenGeneralSettings={() => handleOpenSettings('general')}
+          onOpenPluginSettings={() => handleOpenSettings('modules')}
           onUnpair={handleUnpair}
           onSendFiles={handleSendFiles}
           onSendUrl={handleSendUrl}
@@ -697,9 +840,9 @@ export default function App() {
           onTogglePlay={handleTogglePlay}
           onPrevTrack={handlePrevTrack}
           onNextTrack={handleNextTrack}
-          onSeekMedia={(pos) => setMedia((prev) => ({...prev, positionSec: pos}))}
+          onSeekMedia={handleSeekMedia}
           onVolumeChange={handleVolumeChange}
-          onToggleMute={() => setMedia((prev) => ({...prev, muted: !prev.muted}))}
+          onToggleMute={handleToggleMute}
           onTogglePauseMediaOnCall={handleTogglePauseMediaOnCall}
           onSimulateCall={handleSimulateCall}
           onDismissNotification={handleDismissNotification}
@@ -712,8 +855,11 @@ export default function App() {
           onTestRule={handleTestRule}
           onExecuteCommand={handleExecuteCommand}
           onAddCommand={handleAddCommand}
+          onDeleteCommand={handleDeleteCommand}
           onSlideChange={handleSlideChange}
           onDownloadRemoteFile={handleDownloadRemoteFile}
+          onRefreshSpecs={handleRefreshSpecs}
+          onNotify={(title, detail, tone) => pushToast(title, detail, tone, true)}
         />
       )}
 
@@ -735,13 +881,17 @@ export default function App() {
       <FindDeviceModal
         device={alarmTarget}
         onStop={() => {
+          connectService.stopRinging();
           setAlarmTarget(null);
-          pushToast('Alarme silenciado', 'Sinal sonoro interrompido.', 'accent');
+          pushToast(t.toasts.alarmStoppedTitle, t.toasts.alarmStoppedDetail, 'accent');
         }}
       />
 
       <PluginSettingsModal
         isOpen={isPluginsModalOpen}
+        initialTab={settingsModalTab}
+        generalSettings={generalSettings}
+        onUpdateGeneralSettings={handleUpdateGeneralSettings}
         enabledPlugins={enabledPlugins}
         activeTheme={activeTheme}
         onThemeChange={setThemeId}

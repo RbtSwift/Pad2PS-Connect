@@ -1,11 +1,13 @@
 import {ChevronLeft, ChevronRight, Crosshair, Presentation} from 'lucide-react';
 import {useRef, useState} from 'react';
+import {useI18n} from '../i18n';
 
 interface PresentationModuleProps {
   onSlideChange: (slideNumber: number) => void;
 }
 
 export function PresentationModule({onSlideChange}: PresentationModuleProps) {
+  const {t, fmt} = useI18n();
   const [currentSlide, setCurrentSlide] = useState(1);
   const [laserEnabled, setLaserEnabled] = useState(true);
   const [laserPos, setLaserPos] = useState<{x: number; y: number} | null>(null);
@@ -31,15 +33,13 @@ export function PresentationModule({onSlideChange}: PresentationModuleProps) {
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-bold text-base text-[#FAFAFA]">
-            Controle de Apresentação (Slides)
+            {t.presentation.title}
           </h3>
-          <p className="text-xs text-[#A1A1AA] truncate">
-            LibreOffice Impress · Google Slides · PDF
-          </p>
+          <p className="text-xs text-[#A1A1AA] truncate">{t.presentation.subtitle}</p>
         </div>
 
         <span className="font-mono text-xs text-[#FAFAFA] bg-[#0B0B0F] border border-zinc-800 rounded-lg px-2.5 py-1 tabular-nums shrink-0">
-          Slide {String(currentSlide).padStart(2, '0')}
+          {fmt(t.presentation.slideLabel, {num: String(currentSlide).padStart(2, '0')})}
         </span>
       </div>
 
@@ -52,7 +52,7 @@ export function PresentationModule({onSlideChange}: PresentationModuleProps) {
           className="h-16 rounded-xl bg-[#181820] hover:bg-[#22222C] active:scale-[0.98] disabled:opacity-40 border border-zinc-700/80 text-sm font-semibold text-[#FAFAFA] inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed"
         >
           <ChevronLeft className="w-5 h-5" />
-          <span>Slide Anterior</span>
+          <span>{t.presentation.prevSlide}</span>
         </button>
 
         <button
@@ -61,7 +61,7 @@ export function PresentationModule({onSlideChange}: PresentationModuleProps) {
           className="h-16 rounded-xl active:scale-[0.98] text-sm font-semibold text-white inline-flex items-center justify-center gap-2 transition-all cursor-pointer neon-glow-accent"
           style={{backgroundColor: 'var(--accent-color)'}}
         >
-          <span>Próximo Slide</span>
+          <span>{t.presentation.nextSlide}</span>
           <ChevronRight className="w-5 h-5" />
         </button>
       </div>
@@ -71,14 +71,14 @@ export function PresentationModule({onSlideChange}: PresentationModuleProps) {
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[#D4D4D8] inline-flex items-center gap-1.5">
             <Crosshair className="w-3.5 h-3.5 text-red-400" />
-            <span>Ponteiro Laser</span>
+            <span>{t.presentation.laserPointer}</span>
           </span>
 
           <button
             type="button"
             role="switch"
             aria-checked={laserEnabled}
-            aria-label="Ativar modo ponteiro laser"
+            aria-label={t.presentation.laserAria}
             onClick={() => {
               setLaserEnabled((prev) => !prev);
               setLaserPos(null);
@@ -108,9 +108,7 @@ export function PresentationModule({onSlideChange}: PresentationModuleProps) {
         >
           <Presentation className="w-5 h-5 text-[#71717A]" />
           <p className="text-xs text-[#A1A1AA]">
-            {laserEnabled
-              ? 'Mova o dedo ou mouse aqui para projetar o laser no slide'
-              : 'Ponteiro laser desativado'}
+            {laserEnabled ? t.presentation.laserHint : t.presentation.laserDisabled}
           </p>
 
           {laserEnabled && laserPos && (
