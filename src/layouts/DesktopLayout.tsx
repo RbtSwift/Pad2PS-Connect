@@ -1,0 +1,429 @@
+import {QrCode, ShieldAlert, SlidersHorizontal, WifiOff} from 'lucide-react';
+import {useState} from 'react';
+import {AutomationsModule} from '../components/AutomationsModule';
+import {ClipboardModule} from '../components/ClipboardModule';
+import {DeviceHeader} from '../components/DeviceHeader';
+import {FileBrowserModule} from '../components/FileBrowserModule';
+import {FileTransferModule} from '../components/FileTransferModule';
+import {MediaControlModule} from '../components/MediaControlModule';
+import {NotificationsModule} from '../components/NotificationsModule';
+import {PresentationModule} from '../components/PresentationModule';
+import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
+import {Sidebar} from '../components/Sidebar';
+import {SmsMessagesModule} from '../components/SmsMessagesModule';
+import {TouchpadModule} from '../components/TouchpadModule';
+import type {
+  AutomationRule,
+  Device,
+  HostMachineInfo,
+  MediaTrackState,
+  NotificationItem,
+  PluginId,
+  RemoteCommand,
+  RemoteFsEntry,
+  SmsConversation,
+  TransferFileType,
+  TransferItem,
+} from '../types/connect';
+
+type DesktopCategoryFilter =
+  | 'all'
+  | 'transferencia'
+  | 'controle'
+  | 'sistema'
+  | 'automacoes';
+
+interface DesktopLayoutProps {
+  hostInfo: HostMachineInfo;
+  devices: Device[];
+  selectedDevice: Device | null;
+  isScanning: boolean;
+  enabledPlugins: Record<PluginId, boolean>;
+  transfers: TransferItem[];
+  clipboardText: string;
+  clipboardAutoSync: boolean;
+  media: MediaTrackState;
+  notifications: NotificationItem[];
+  smsConversations: SmsConversation[];
+  automationRules: AutomationRule[];
+  pauseMediaOnCall: boolean;
+  incomingCallActive: boolean;
+  commands: RemoteCommand[];
+  remoteFiles: RemoteFsEntry[];
+  onSelectDevice: (id: string) => void;
+  onScanDevices: () => void;
+  onRequestPairing: (device: Device, mode?: 'code' | 'qr') => void;
+  onOpenQrPairing: () => void;
+  onPing: (device: Device) => void;
+  onFindDevice: (device: Device) => void;
+  onOpenPluginSettings: () => void;
+  onUnpair: (device: Device) => void;
+  onSendFiles: (files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>) => void;
+  onSendUrl: (url: string) => void;
+  onOpenFolder: (item: TransferItem) => void;
+  onToggleClipboardAutoSync: () => void;
+  onCopyClipboard: (text: string) => void;
+  onPushClipboard: (text: string) => void;
+  onRemoteAction: (label: string) => void;
+  onSendRemoteText: (text: string) => void;
+  onTogglePlay: () => void;
+  onPrevTrack: () => void;
+  onNextTrack: () => void;
+  onSeekMedia: (pos: number) => void;
+  onVolumeChange: (vol: number) => void;
+  onToggleMute: () => void;
+  onTogglePauseMediaOnCall: () => void;
+  onSimulateCall: () => void;
+  onDismissNotification: (id: string) => void;
+  onQuickReply: (id: string, reply: string) => void;
+  onSendSms: (conversationId: string, text: string) => void;
+  onStartNewSms: (recipient: string, text: string) => string;
+  onToggleRule: (id: string) => void;
+  onAddRule: (
+    triggerKey: string,
+    triggerLabel: string,
+    actionKey: string,
+    actionLabel: string
+  ) => void;
+  onDeleteRule: (id: string) => void;
+  onTestRule: (rule: AutomationRule) => void;
+  onExecuteCommand: (cmd: RemoteCommand) => void;
+  onAddCommand: (name: string, command: string) => void;
+  onSlideChange: (slide: number) => void;
+  onDownloadRemoteFile: (entry: RemoteFsEntry, fullPath: string) => void;
+}
+
+export function DesktopLayout({
+  hostInfo,
+  devices,
+  selectedDevice,
+  isScanning,
+  enabledPlugins,
+  transfers,
+  clipboardText,
+  clipboardAutoSync,
+  media,
+  notifications,
+  smsConversations,
+  automationRules,
+  pauseMediaOnCall,
+  incomingCallActive,
+  commands,
+  remoteFiles,
+  onSelectDevice,
+  onScanDevices,
+  onRequestPairing,
+  onOpenQrPairing,
+  onPing,
+  onFindDevice,
+  onOpenPluginSettings,
+  onUnpair,
+  onSendFiles,
+  onSendUrl,
+  onOpenFolder,
+  onToggleClipboardAutoSync,
+  onCopyClipboard,
+  onPushClipboard,
+  onRemoteAction,
+  onSendRemoteText,
+  onTogglePlay,
+  onPrevTrack,
+  onNextTrack,
+  onSeekMedia,
+  onVolumeChange,
+  onToggleMute,
+  onTogglePauseMediaOnCall,
+  onSimulateCall,
+  onDismissNotification,
+  onQuickReply,
+  onSendSms,
+  onStartNewSms,
+  onToggleRule,
+  onAddRule,
+  onDeleteRule,
+  onTestRule,
+  onExecuteCommand,
+  onAddCommand,
+  onSlideChange,
+  onDownloadRemoteFile,
+}: DesktopLayoutProps) {
+  const [categoryFilter, setCategoryFilter] = useState<DesktopCategoryFilter>('all');
+
+  const activePluginsCount = Object.values(enabledPlugins).filter(Boolean).length;
+  const totalPluginsCount = Object.keys(enabledPlugins).length;
+
+  const showModule = (
+    id: PluginId,
+    category: 'transferencia' | 'controle' | 'sistema' | 'automacoes'
+  ) => {
+    if (!enabledPlugins[id]) return false;
+    return categoryFilter === 'all' || categoryFilter === category;
+  };
+
+  const hasVisibleModules =
+    showModule('fileTransfer', 'transferencia') ||
+    showModule('clipboard', 'transferencia') ||
+    showModule('fileBrowser', 'transferencia') ||
+    showModule('touchpad', 'controle') ||
+    showModule('mediaControl', 'controle') ||
+    showModule('presentation', 'controle') ||
+    showModule('notifications', 'sistema') ||
+    showModule('sms', 'sistema') ||
+    showModule('remoteCommands', 'sistema') ||
+    showModule('automations', 'automacoes');
+
+  const isConnected = selectedDevice?.state === 'connected';
+  const showWorkspaceModules = selectedDevice === null || isConnected;
+  const deviceName = selectedDevice?.name ?? null;
+
+  return (
+    <div className="flex-1 min-h-0 flex overflow-hidden cyber-grid-bg">
+      <Sidebar
+        hostInfo={hostInfo}
+        devices={devices}
+        selectedDeviceId={selectedDevice?.id ?? null}
+        isScanning={isScanning}
+        onSelectDevice={onSelectDevice}
+        onScanDevices={onScanDevices}
+        onRequestPairing={(dev) => onRequestPairing(dev, 'code')}
+        onOpenQrPairing={onOpenQrPairing}
+      />
+
+      <main className="flex-1 min-w-0 h-full overflow-y-auto p-5 lg:p-6 space-y-5">
+        <DeviceHeader
+          device={selectedDevice}
+          isScanning={isScanning}
+          activePluginsCount={activePluginsCount}
+          totalPluginsCount={totalPluginsCount}
+          onScanDevices={onScanDevices}
+          onOpenQrPairing={onOpenQrPairing}
+          onPing={onPing}
+          onFindDevice={onFindDevice}
+          onOpenPluginSettings={onOpenPluginSettings}
+          onUnpair={onUnpair}
+        />
+
+        {showWorkspaceModules ? (
+          <>
+            {/* Filter Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Filtrar módulos por categoria"
+                className="inline-flex flex-wrap items-center rounded-xl bg-[#121216] border border-zinc-800/90 p-1 gap-1"
+              >
+                {[
+                  {id: 'all', label: 'Todos os Módulos'},
+                  {id: 'transferencia', label: 'Arquivos & Clipboard'},
+                  {id: 'controle', label: 'Controle & Mídia'},
+                  {id: 'sistema', label: 'Notificações, SMS & Comandos'},
+                  {id: 'automacoes', label: 'Automações'},
+                ].map((tab) => {
+                  const active = categoryFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setCategoryFilter(tab.id as DesktopCategoryFilter)}
+                      className={`h-8 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'text-white bg-[#1D1D26]'
+                          : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                      }`}
+                      style={
+                        active
+                          ? {border: '1px solid rgba(var(--accent-rgb), 0.45)'}
+                          : undefined
+                      }
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-xs text-[#71717A] tabular-nums">
+                {isConnected
+                  ? 'Sessão LAN criptografada · Porta TCP 1716'
+                  : 'Aguardando dispositivo pareado · Porta TCP 1716'}
+              </p>
+            </div>
+
+            {!hasVisibleModules ? (
+              <div className="accent-panel rounded-2xl p-10 text-center space-y-3">
+                <SlidersHorizontal className="w-8 h-8 mx-auto text-[#71717A]" />
+                <h3 className="font-display font-bold text-base text-[#FAFAFA]">
+                  Nenhum módulo ativo nesta categoria
+                </h3>
+                <p className="text-xs text-[#A1A1AA] max-w-md mx-auto">
+                  Ative os módulos desejados nas configurações para visualizar controles e transferências aqui.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenPluginSettings}
+                  className="h-10 px-4 rounded-xl text-xs font-semibold text-white cursor-pointer"
+                  style={{backgroundColor: 'var(--accent-color)'}}
+                >
+                  Abrir Configurações de Módulos
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+                {showModule('fileTransfer', 'transferencia') && (
+                  <FileTransferModule
+                    deviceName={deviceName}
+                    transfers={transfers}
+                    onSendFiles={onSendFiles}
+                    onSendUrl={onSendUrl}
+                    onOpenFolder={onOpenFolder}
+                  />
+                )}
+
+                {showModule('notifications', 'sistema') && (
+                  <NotificationsModule
+                    notifications={notifications}
+                    pauseMediaOnCall={pauseMediaOnCall}
+                    incomingCallActive={incomingCallActive}
+                    onTogglePauseMediaOnCall={onTogglePauseMediaOnCall}
+                    onSimulateCall={onSimulateCall}
+                    onDismissNotification={onDismissNotification}
+                    onQuickReply={onQuickReply}
+                  />
+                )}
+
+                {showModule('sms', 'sistema') && (
+                  <SmsMessagesModule
+                    deviceName={deviceName}
+                    conversations={smsConversations}
+                    onSendSms={onSendSms}
+                    onStartNewSms={onStartNewSms}
+                  />
+                )}
+
+                {showModule('automations', 'automacoes') && (
+                  <AutomationsModule
+                    rules={automationRules}
+                    onToggleRule={onToggleRule}
+                    onAddRule={onAddRule}
+                    onDeleteRule={onDeleteRule}
+                    onTestRule={onTestRule}
+                  />
+                )}
+
+                {showModule('mediaControl', 'controle') && (
+                  <MediaControlModule
+                    media={media}
+                    onTogglePlay={onTogglePlay}
+                    onPrevTrack={onPrevTrack}
+                    onNextTrack={onNextTrack}
+                    onSeek={onSeekMedia}
+                    onVolumeChange={onVolumeChange}
+                    onToggleMute={onToggleMute}
+                  />
+                )}
+
+                {showModule('clipboard', 'transferencia') && (
+                  <ClipboardModule
+                    deviceName={deviceName}
+                    clipboardText={clipboardText}
+                    autoSync={clipboardAutoSync}
+                    onToggleAutoSync={onToggleClipboardAutoSync}
+                    onCopyText={onCopyClipboard}
+                    onPushClipboard={onPushClipboard}
+                  />
+                )}
+
+                {showModule('touchpad', 'controle') && (
+                  <TouchpadModule
+                    targetDeviceName={deviceName ?? 'Dispositivo na rede local'}
+                    onRemoteAction={onRemoteAction}
+                    onSendText={onSendRemoteText}
+                  />
+                )}
+
+                {showModule('remoteCommands', 'sistema') && (
+                  <RemoteCommandsModule
+                    commands={commands}
+                    onExecuteCommand={onExecuteCommand}
+                    onAddCommand={onAddCommand}
+                  />
+                )}
+
+                {showModule('fileBrowser', 'transferencia') && (
+                  <FileBrowserModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    entries={remoteFiles}
+                    onDownloadRemoteFile={onDownloadRemoteFile}
+                  />
+                )}
+
+                {showModule('presentation', 'controle') && (
+                  <PresentationModule onSlideChange={onSlideChange} />
+                )}
+              </div>
+            )}
+          </>
+        ) : selectedDevice?.state === 'available' ? (
+          <div className="accent-panel rounded-2xl p-8 sm:p-10 text-center space-y-4 max-w-xl mx-auto mt-6">
+            <div
+              className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center"
+              style={{
+                backgroundColor: 'rgba(var(--accent-rgb), 0.14)',
+                border: '1px solid rgba(var(--accent-rgb), 0.4)',
+              }}
+            >
+              <ShieldAlert className="w-7 h-7" style={{color: 'var(--accent-color)'}} />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-display font-bold text-lg text-[#FAFAFA]">
+                Dispositivo pronto para pareamento
+              </h3>
+              <p className="text-sm text-[#A1A1AA]">
+                {selectedDevice.name} foi detectado na sub-rede local ({selectedDevice.ip}). Valide o código de 6 dígitos ou leia o QR Code para liberar os módulos.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => onRequestPairing(selectedDevice, 'code')}
+                className="h-11 px-5 rounded-xl text-sm font-semibold text-white cursor-pointer neon-glow-accent"
+                style={{backgroundColor: 'var(--accent-color)'}}
+              >
+                Solicitar Pareamento Seguro
+              </button>
+              <button
+                type="button"
+                onClick={() => onRequestPairing(selectedDevice, 'qr')}
+                className="h-11 px-4 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-sm font-medium text-[#FAFAFA] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" style={{color: 'var(--accent-color)'}} />
+                <span>Parear por QR Code</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="accent-panel rounded-2xl p-8 sm:p-10 text-center space-y-3 max-w-xl mx-auto mt-6">
+            <WifiOff className="w-10 h-10 mx-auto text-[#71717A]" />
+            <h3 className="font-display font-bold text-lg text-[#FAFAFA]">
+              Dispositivo offline no momento
+            </h3>
+            <p className="text-sm text-[#A1A1AA]">
+              {selectedDevice?.name} está salvo como pareado, mas não responde na rede Wi-Fi local.
+              {selectedDevice?.lastSeen ? ` Visto por último: ${selectedDevice.lastSeen}.` : ''}
+            </p>
+            <button
+              type="button"
+              onClick={onScanDevices}
+              className="h-10 px-4 rounded-xl bg-[#1A1A22] hover:bg-[#23232E] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] cursor-pointer"
+            >
+              Buscar Novamente na Rede
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

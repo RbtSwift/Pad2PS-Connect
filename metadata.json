@@ -1,0 +1,6 @@
+{
+  "name": "Pad2PS Connect",
+  "description": "Utilitário multiplataforma de integração em rede local (Wi-Fi/LAN) entre PC (Linux/Windows) e Smartphone (Android) no ecossistema Pad2PS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
