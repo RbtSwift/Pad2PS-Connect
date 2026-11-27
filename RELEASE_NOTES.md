@@ -1,4 +1,4 @@
-# Pad2PS Connect 1.1.0
+# Pad2PS Connect 1.0.4
 
 A Fase 2 chega com **cinco módulos opcionais** e o barramento passa a ter **16 módulos** ativáveis
 individualmente em Configurações → Módulos (16/16). Todos usam o mesmo envelope da 1.0.3 (`id` + `module`)
@@ -47,7 +47,7 @@ o PC devolve `torch_requires_camera_device`, `rich_action_requires_phone` e `sms
 
 ---
 
-# Pad2PS Connect 1.1.0 (English)
+# Pad2PS Connect 1.0.4 (English)
 
 Phase 2 ships **five optional modules**, bringing the bus to **16 individually toggleable modules**
 (Settings → Modules, 16/16). They reuse the 1.0.3 envelope (`id` + `module`) and always answer with an ACK;

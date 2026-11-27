@@ -1,7 +1,7 @@
 {
   "name": "pad2ps-connect-android",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.0.4",
   "description": "Pad2PS Connect para Android (Capacitor) — rede local PC/celular e celular/celular",
   "author": {
     "name": "Pad2PS (Ravi Rosa)",

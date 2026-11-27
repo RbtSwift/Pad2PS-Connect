@@ -1,6 +1,6 @@
 # Arquitetura e manutenção do Pad2PS-Connect
 
-Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.1.0` e serve como ponto de partida
+Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.0.4` e serve como ponto de partida
 para outra pessoa ou IA continuar o trabalho. Tudo aqui foi verificado nos arquivos deste repositório;
 configuração de contas, segredos e lojas externas não pode ser inferida do código.
 
@@ -20,7 +20,7 @@ registra a limitação nos Logs de Rede.
 
 ## Arquivos principais
 
-- `package.json`: versão única da família (`1.1.0`), scripts de build/empacotamento.
+- `package.json`: versão única da família (`1.0.4`), scripts de build/empacotamento.
 - `src/App.tsx`: composição da UI e assinatura de eventos (`pairing:incoming`, `pairing:accepted`, arquivos,
   clipboard, notificações, chamadas).
 - `src/services/connectService.ts`: ponte para o bridge, persistência (`localStorage`), logs de rede,
@@ -143,11 +143,11 @@ App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo ar
 6. Teste em aparelho real: pareamento (mesmo código nos dois), recusa, QR, notificações e gravação em
    `Downloads/Pad2PS-Connect`.
 
-## Barramento de módulos e formato dos pacotes (1.1.0)
+## Barramento de módulos e formato dos pacotes (1.0.4)
 
 Toda mensagem de controle é **uma linha JSON** cifrada com AES-256-GCM (`{enc:1, iv, tag, data}`)
 sobre a sessão TCP autenticada por ECDH + código SAS. A partir da 1.0.3 nenhuma ação fica só na UI:
-cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK. A 1.1.0
+cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK. A 1.0.4
 acrescenta cinco módulos opcionais (16 no total) mantendo o mesmo envelope e o mesmo gate.
 
 | Campo | Descrição |
@@ -187,7 +187,7 @@ Envio de arquivos continua em `file:offer` → `file:accept` → `file:chunk` (b
 | `appAudioMixer` | `audio:mixer`, `audio:stream` | `pactl list sink-inputs` e `set-sink-input-volume`/`set-sink-input-mute` por aplicativo (PipeWire/PulseAudio) |
 | `richNotifications` | `notification` (com ações), `rich:action` | `Notification.Action` → `PendingIntent`/`RemoteInput` executados no Android; dispensar (`actionIndex: -1`) nos dois aparelhos |
 
-### Módulos opcionais da Fase 2 (1.1.0)
+### Módulos opcionais da Fase 2 (1.0.4)
 
 Todos usam o mesmo envelope `{t, id, module, ...campos}` e respondem com ACK. Payloads:
 

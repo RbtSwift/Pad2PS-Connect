@@ -1,4 +1,4 @@
-# 🔗 Pad2PS Connect (`v1.1.0`)
+# 🔗 Pad2PS Connect (`v1.0.4`)
 
 Integração em rede local (Wi-Fi/LAN) entre **PC (Linux/Windows)** e **Android**, 100% offline e sem custo:
 descoberta automática de dispositivos, pareamento por código verificado (SAS) ou QR Code com criptografia,
@@ -125,7 +125,7 @@ Detalhes, armadilhas e checklist completo: [`MANUAL_EMPACOTAMENTO.md`](MANUAL_EM
 
 ## 🇬🇧 English
 
-**Pad2PS Connect 1.1.0** is a fully offline local-network (Wi-Fi/LAN) bridge between **Linux/Windows PCs**
+**Pad2PS Connect 1.0.4** is a fully offline local-network (Wi-Fi/LAN) bridge between **Linux/Windows PCs**
 and **Android**: automatic discovery on UDP `1716`, authenticated TCP sessions (ECDH P-256 + AES-256-GCM,
 6-digit SAS or QR pairing), streamed file transfers, clipboard, media control, notifications, SMS, real
 hardware specs and a per-module gate enforced in the native backend.
