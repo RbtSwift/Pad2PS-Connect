@@ -68,9 +68,11 @@ registra a limitação nos Logs de Rede.
 3. **Nada de `sessionPin`:** o campo ainda existe em respostas por compatibilidade, mas sempre vazio.
 4. **IP do QR:** `preferredLocalAddress()` prefere `wl*`/`wlan0` e descarta `docker`, `veth`, `virbr`,
    `tun`, `vmnet` e link-local — nunca usar `localAddresses()[0]` para o QR.
-5. **Assinatura Android condicional:** `android/android/app/build.gradle` só assina em release se existir
-   `pad2ps-connect-release.keystore` **e** `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-   `ANDROID_KEY_PASSWORD`; caso contrário o artefato sai com assinatura de debug.
+5. **Assinatura Android do ecossistema:** a keystore é `android/android/app/signing.keystore` — a mesma
+   usada por Pad2PS e Pad2PS-Launcher (arquivo idêntico, SHA-256 `7bbe9d1b…74bee`) e ignorada pelo Git. O
+   build só assina em release quando o arquivo existe **e** as três variáveis (`ANDROID_KEYSTORE_PASSWORD`,
+   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) estão definidas; senão cai para a chave de debug e os
+   hashes documentados abaixo deixam de valer.
 6. **`tsc` varre o repositório:** `tsconfig.json` exclui `desktop/flatpak_build`, `desktop/flatpak_repo` e
    `desktop/release`, senão o lint quebra com arquivos gerados.
 7. **`MainActivity` não pode chamar `super.onPermissionRequest`** (não existe): o vídeo da câmera é
@@ -80,6 +82,43 @@ registra a limitação nos Logs de Rede.
 10. **Metainfo AppStream define a versão exibida pelo Flatpak:** adicione `<release version=...>` em
     `desktop/com.rbtswift.pad2psconnect.metainfo.xml`, senão `flatpak info` mostra a versão antiga mesmo
     com o app novo instalado.
+
+## Assinatura Android e Digital Asset Links
+
+| Item | Valor |
+|---|---|
+| `applicationId` / `package_name` | `com.rbtswift.pad2psconnect` |
+| Keystore (não versionada) | `android/android/app/signing.keystore` |
+| SHA-256 do arquivo da keystore | `7bbe9d1b066b6ab7aac2e3dafe761aec422ce3107b347e7ab0c2cf47f7074bee` |
+| DN do certificado | `CN=Pad2PS Admin, OU=Engineering, O=Pad2PS — Guia Visual de Controle, C=US` |
+| **SHA-1** | `99:76:03:D5:A8:5A:73:C1:8B:7D:29:96:BB:69:6D:D9:A4:FD:D1:B5` |
+| **SHA-256** | `2B:11:FD:4F:8F:56:CC:38:29:49:01:7D:31:5A:54:6F:90:3E:BF:58:D6:50:D9:CE:0D:C0:E8:8E:37:01:AE:37` |
+| Digital Asset Links | `android/assetlinks.json` → `https://pad2ps.com.br/.well-known/assetlinks.json` |
+
+O certificado é o mesmo dos APKs publicados de Pad2PS (`v1.0.6`) e Pad2PS-Launcher (`v1.0.19`), conferido
+com `apksigner verify --print-certs`. Senha e alias **nunca** entram no repositório:
+
+```bash
+export ANDROID_KEYSTORE_PASSWORD='...'
+export ANDROID_KEY_ALIAS='...'
+export ANDROID_KEY_PASSWORD='...'
+cd android/android && ./gradlew assembleRelease bundleRelease
+```
+
+Extrair os fingerprints:
+
+```bash
+keytool -list -v -keystore android/android/app/signing.keystore -storepass:env ANDROID_KEYSTORE_PASSWORD \
+  | grep -E 'Alias name|SHA1:|SHA256:'
+# ou, com a senha configurada:
+cd android/android && ./gradlew signingReport
+# conferir o artefato final:
+apksigner verify --print-certs android/artifacts/Pad2PS-Connect-<versão>-Android.apk
+```
+
+O `assetlinks.json` precisa ser servido com `Content-Type: application/json` em
+`https://pad2ps.com.br/.well-known/assetlinks.json` (sem redirecionamentos). Se o app passar a usar **Play
+App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo arquivo.
 
 ## Rotina de manutenção
 

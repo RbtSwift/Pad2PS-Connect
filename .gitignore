@@ -32,6 +32,8 @@ android/android/app/src/main/res/xml/config.xml
 *.dex
 *.keystore
 *.jks
+keystore.properties
+signing.properties
 
 # Sistema / IDEs
 .DS_Store

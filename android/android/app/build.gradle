@@ -1,5 +1,30 @@
 apply plugin: 'com.android.application'
 
+/*
+ * Assinatura de release — padrão do ecossistema Pad2PS (igual a Pad2PS e Pad2PS-Launcher).
+ *
+ * A keystore fica em android/android/app/signing.keystore e NUNCA é versionada
+ * (`*.keystore` no .gitignore). Senha e alias vêm de variáveis de ambiente ou de
+ * propriedades `-P` na linha de comando; nunca de arquivos versionados:
+ *
+ *   export ANDROID_KEYSTORE_PASSWORD=...
+ *   export ANDROID_KEY_ALIAS=...
+ *   export ANDROID_KEY_PASSWORD=...
+ *   ./gradlew assembleRelease bundleRelease
+ *
+ * Sem essas variáveis o build cai para a assinatura de debug (instalável, mas com
+ * outra impressão digital — não serve para Digital Asset Links nem Play Store).
+ */
+def releaseKeystoreFile = file('signing.keystore')
+def releaseStorePassword =
+        System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: project.findProperty("ANDROID_KEYSTORE_PASSWORD")
+def releaseKeyAlias =
+        System.getenv("ANDROID_KEY_ALIAS") ?: project.findProperty("ANDROID_KEY_ALIAS")
+def releaseKeyPassword =
+        System.getenv("ANDROID_KEY_PASSWORD") ?: project.findProperty("ANDROID_KEY_PASSWORD")
+def releaseSigningConfigured =
+        releaseKeystoreFile.exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     namespace "com.rbtswift.pad2psconnect"
     compileSdk rootProject.ext.compileSdkVersion
@@ -18,25 +43,17 @@ android {
     }
     signingConfigs {
         release {
-            def keystoreFile = file('pad2ps-connect-release.keystore')
-            if (keystoreFile.exists()) {
-                storeFile keystoreFile
-                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            if (releaseSigningConfigured) {
+                storeFile releaseKeystoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
     buildTypes {
         release {
-            signingConfig (
-                file('pad2ps-connect-release.keystore').exists() &&
-                System.getenv("ANDROID_KEYSTORE_PASSWORD") &&
-                System.getenv("ANDROID_KEY_ALIAS") &&
-                System.getenv("ANDROID_KEY_PASSWORD")
-                    ? signingConfigs.release
-                    : signingConfigs.debug
-            )
+            signingConfig releaseSigningConfigured ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

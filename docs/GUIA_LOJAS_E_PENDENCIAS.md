@@ -15,6 +15,9 @@ preparação local, não listagem ou aprovação em lojas externas.
 - **Google Play / Fastlane:** não há `fastlane/`, `store-assets/` nem ficha de loja neste repositório.
   Distribuição Android é só por APK/AAB anexado à release.
 - **Snap Store / AUR / APT:** não configurados (sem `snap/`, `PKGBUILD` ou página `gh-pages`).
+- **Digital Asset Links (`https://pad2ps.com.br`):** `android/assetlinks.json` está preparado com
+  `package_name` e SHA-256 do Pad2PS Connect, mas o domínio é servido pelo site do Pad2PS (Vercel). Publicar
+  em `https://pad2ps.com.br/.well-known/assetlinks.json` é uma etapa manual do site, não deste repositório.
 
 ## Segredos e variáveis esperados
 
@@ -29,16 +32,22 @@ preparação local, não listagem ou aprovação em lojas externas.
 1. **Flatpak com runtime EOL:** `org.freedesktop.Platform` 24.08 não recebe mais correções; o build emite
    aviso. Atualizar `runtime-version`/`base-version` no `desktop/com.rbtswift.pad2psconnect.yml` exige
    validar o BaseApp do Electron correspondente.
-2. **Selo de release:** os artefatos Android atuais são assinados em debug (não há keystore no ambiente de
-   build); para Play Store é preciso keystore de release.
-3. **SMS/Notificações:** o espelhamento é real (NotificationListener + receivers), mas a Central de SMS do
+2. **Assinatura de release:** a keystore do ecossistema (`android/android/app/signing.keystore`, SHA-256
+   `2B:11:FD:…:37`, SHA-1 `99:76:03:…:B5`) já está configurada no `build.gradle`, mas depende de
+   `ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` no ambiente. Sem elas o Gradle
+   assina em debug — foi o caso dos artefatos 1.0.2 publicados, que precisam ser regerados e reenviados
+   quando a senha estiver disponível. Para Play Store, considerar também o SHA-256 do Play App Signing.
+3. **Digital Asset Links não publicado:** o arquivo existe em `android/assetlinks.json`; falta servir em
+   `https://pad2ps.com.br/.well-known/assetlinks.json` (JSON, sem redirecionamento) e validar com
+   `https://developers.google.com/digital-asset-links/tools/generator`.
+4. **SMS/Notificações:** o espelhamento é real (NotificationListener + receivers), mas a Central de SMS do
    app ainda trabalha com dados locais — não lê nem envia SMS nativos.
-4. **Downloads remotos (SFTP):** no Android o download remoto é recusado; no Desktop é limitado à pasta
+5. **Downloads remotos (SFTP):** no Android o download remoto é recusado; no Desktop é limitado à pasta
    pessoal do usuário.
-5. **Comandos remotos:** desativados por padrão (`allowRemoteCommands` em `lan-identity.json`).
-6. **Verificação em hardware real:** pareamento, notificações, chamadas, SMS, SSID e o scanner CameraX
+6. **Comandos remotos:** desativados por padrão (`allowRemoteCommands` em `lan-identity.json`).
+7. **Verificação em hardware real:** pareamento, notificações, chamadas, SMS, SSID e o scanner CameraX
    precisam de teste em aparelhos reais; o build apenas garante compilação e registro no manifesto.
-7. **Sem CI:** releases, checksums e anúncios são manuais; qualquer automação exigiria criar
+8. **Sem CI:** releases, checksums e anúncios são manuais; qualquer automação exigiria criar
    `.github/workflows` do zero.
 
 ## Checklist prático antes da próxima release

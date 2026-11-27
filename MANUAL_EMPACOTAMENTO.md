@@ -125,7 +125,47 @@ manifesto mesclado quando adicionar componentes:
   android/artifacts/Pad2PS-Connect-<versão>-Android.apk | grep -E "Activity|Receiver|uses-permission"
 ```
 
-## 7. Publicação da release
+## 7. Assinatura Android (keystore do ecossistema)
+
+A keystore é a mesma de Pad2PS e Pad2PS-Launcher e **não** é versionada (`*.keystore` no `.gitignore`):
+
+| Item | Valor |
+|---|---|
+| Arquivo | `android/android/app/signing.keystore` |
+| SHA-256 do arquivo | `7bbe9d1b066b6ab7aac2e3dafe761aec422ce3107b347e7ab0c2cf47f7074bee` |
+| Certificado | `CN=Pad2PS Admin, OU=Engineering, O=Pad2PS — Guia Visual de Controle, C=US` |
+| SHA-1 | `99:76:03:D5:A8:5A:73:C1:8B:7D:29:96:BB:69:6D:D9:A4:FD:D1:B5` |
+| SHA-256 | `2B:11:FD:4F:8F:56:CC:38:29:49:01:7D:31:5A:54:6F:90:3E:BF:58:D6:50:D9:CE:0D:C0:E8:8E:37:01:AE:37` |
+
+Credenciais só por ambiente (nunca em arquivo versionado):
+
+```bash
+export ANDROID_KEYSTORE_PASSWORD='...'
+export ANDROID_KEY_ALIAS='...'
+export ANDROID_KEY_PASSWORD='...'
+```
+
+Conferir os fingerprints da keystore:
+
+```bash
+keytool -list -v -keystore android/android/app/signing.keystore \
+  -storepass:env ANDROID_KEYSTORE_PASSWORD | grep -E 'Alias name|SHA1:|SHA256:'
+# alternativa com o projeto configurado:
+cd android/android && ./gradlew signingReport
+```
+
+Conferir a assinatura dos artefatos gerados (precisa bater com a tabela acima; se aparecer
+`CN=Android Debug`, o build rodou sem as variáveis e o pacote não serve para publicação):
+
+```bash
+apksigner verify --print-certs android/artifacts/Pad2PS-Connect-<versão>-Android.apk
+```
+
+Digital Asset Links para `https://pad2ps.com.br`: o arquivo `android/assetlinks.json` já contém o
+`package_name` e o SHA-256 acima e deve ser servido em `/well-known/assetlinks.json` com
+`Content-Type: application/json` em `/.well-known/assetlinks.json`. Ao adotar Play App Signing, acrescente o SHA-256 da chave do Play Console.
+
+## 8. Publicação da release
 
 ```bash
 gh release create v<versão> \
@@ -143,7 +183,7 @@ gh release create v<versão> \
 Depois: anúncio no Discord (`finalizados/notify-discord.sh Pad2PS-Connect v<versão>`) e atualização do app
 instalado no PC (`flatpak install --reinstall` do bundle novo).
 
-## 8. Checklist de nova versão
+## 9. Checklist de nova versão
 
 1. Versão em `package.json`, `desktop/package.json`, `build.gradle` (`versionName` + `versionCode`).
 2. Entrada `<release>` no metainfo AppStream.
@@ -153,7 +193,7 @@ instalado no PC (`flatpak install --reinstall` do bundle novo).
 6. `git commit` + `git push origin main`.
 7. Release com 8 assets, anúncio no Discord, Flatpak reinstalado no PC.
 
-## 9. Limites que não devem ser presumidos
+## 10. Limites que não devem ser presumidos
 
 - Não há CI: nada é gerado automaticamente a partir de uma tag.
 - O APK/AAB atual não é assinado para loja (sem keystore no ambiente).
