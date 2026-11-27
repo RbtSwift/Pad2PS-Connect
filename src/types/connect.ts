@@ -68,7 +68,11 @@ export type PluginId =
   | 'powerSession'
   | 'deviceFinder'
   | 'appAudioMixer'
-  | 'richNotifications';
+  | 'richNotifications'
+  | 'remoteFileBrowser'
+  | 'wirelessAudioSink'
+  | 'remoteCameraMic'
+  | 'screenMirror';
 
 export interface PluginDefinition {
   id: PluginId;
@@ -313,6 +317,10 @@ export const PLUGIN_DEFINITIONS: PluginDefinition[] = [
   {id: 'deviceFinder', category: 'controle'},
   {id: 'appAudioMixer', category: 'controle'},
   {id: 'richNotifications', category: 'sistema'},
+  {id: 'remoteFileBrowser', category: 'transferencia'},
+  {id: 'wirelessAudioSink', category: 'controle'},
+  {id: 'remoteCameraMic', category: 'controle'},
+  {id: 'screenMirror', category: 'controle'},
 ];
 
 export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
@@ -332,6 +340,11 @@ export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
   deviceFinder: true,
   appAudioMixer: true,
   richNotifications: true,
+  // Streaming nasce desligado: só liga quando o usuário ativar no gerenciador.
+  remoteFileBrowser: true,
+  wirelessAudioSink: false,
+  remoteCameraMic: false,
+  screenMirror: false,
 };
 
 export const AUTOMATION_TRIGGER_KEYS: AutomationTriggerKey[] = [

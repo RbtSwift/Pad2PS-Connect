@@ -124,6 +124,54 @@ system.setAudioStream = async (index, changes = {}) => {
   return {ok: true, index, applied: [changes]};
 };
 
+/* ---------------- stubs da Fase 3 (arquivos e streaming) ---------------- */
+
+const fsBrowser = require('../desktop/lan/fsbrowser.cjs');
+const streaming = require('../desktop/lan/streaming.cjs');
+const phase3 = {captures: [], pointers: [], fs: []};
+
+fsBrowser.list = async (target) => {
+  phase3.fs.push({op: 'list', path: target});
+  return {
+    path: target || '/home/stub',
+    parent: target ? '/home/stub' : null,
+    roots: [{id: 'home', label: 'Início', path: '/home/stub'}],
+    entries: [
+      {
+        name: 'foto.jpg',
+        path: '/home/stub/foto.jpg',
+        type: 'file',
+        kind: 'image',
+        size: 2048,
+        modifiedAt: new Date().toISOString(),
+      },
+      {name: 'Projetos', path: '/home/stub/Projetos', type: 'dir', kind: 'folder', size: 0, modifiedAt: new Date().toISOString()},
+    ],
+  };
+};
+fsBrowser.mkdir = async ({path: dir, name}) => {
+  phase3.fs.push({op: 'mkdir', path: dir, name});
+  return {path: `${dir}/${name}`};
+};
+fsBrowser.rename = async ({path: target, name}) => {
+  phase3.fs.push({op: 'rename', path: target, name});
+  return {from: target, path: `${target}#${name}`};
+};
+fsBrowser.remove = async ({path: target}) => {
+  phase3.fs.push({op: 'delete', path: target});
+  return {path: target};
+};
+streaming.startAudioCapture = ({host, quality}) => {
+  phase3.captures.push({host, quality});
+  return {ok: true, host, port: 1717, quality, sampleRate: 48000, channels: 2};
+};
+streaming.stopAudioCapture = () => ({active: false, bitrateKbps: 0});
+streaming.audioStatus = () => ({active: phase3.captures.length > 0, bitrateKbps: 1536, port: 1717});
+streaming.pointerAction = async ({x, y, kind}) => {
+  phase3.pointers.push({x, y, kind});
+  return {ok: true, x: Math.round(x * 1920), y: Math.round(y * 1080)};
+};
+
 /* ---------------- infraestrutura ---------------- */
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pad2ps-lan-test-'));
@@ -478,6 +526,110 @@ try {
     blockedMixer.error
   );
   b.service.setModules({appAudioMixer: true});
+
+  /* ---------------- Fase 3: 20 módulos, arquivos e streaming ---------------- */
+
+  const modulesA = await a.service.getModules();
+  check(
+    '17. Registro totaliza 20 módulos',
+    Object.keys(modulesA).length === 20 && modulesA.screenMirror !== undefined,
+    `${Object.keys(modulesA).length} módulos`
+  );
+  check(
+    '18. Streaming nasce desligado; navegador de arquivos nasce ligado',
+    modulesA.wirelessAudioSink === false &&
+      modulesA.remoteCameraMic === false &&
+      modulesA.screenMirror === false &&
+      modulesA.remoteFileBrowser === true,
+    JSON.stringify({
+      audio: modulesA.wirelessAudioSink,
+      camera: modulesA.remoteCameraMic,
+      mirror: modulesA.screenMirror,
+      files: modulesA.remoteFileBrowser,
+    })
+  );
+
+  const listing = await a.service.moduleAction({deviceId: infoB.deviceId, type: 'fs:list', fields: {path: '/home/stub'}});
+  check(
+    '19. Navegador remoto lista a pasta do celular com metadados',
+    listing.ok === true && Array.isArray(listing.result.entries) && listing.result.entries.length === 2,
+    listing.ok ? `${listing.result.entries.length} itens` : listing.error
+  );
+
+  const created = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'fs:mkdir',
+    fields: {path: '/home/stub', name: 'Nova'},
+  });
+  const renamed = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'fs:rename',
+    fields: {path: '/home/stub/foto.jpg', name: 'retrato.jpg'},
+  });
+  const removed = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'fs:delete',
+    fields: {path: '/home/stub/foto.jpg'},
+  });
+  check(
+    '20. Criar, renomear e excluir executam no par via ACK',
+    created.ok === true && renamed.ok === true && removed.ok === true,
+    `${created.error || ''} ${renamed.error || ''} ${removed.error || ''}`.trim()
+  );
+
+  a.service.setModules({screenMirror: true});
+  b.service.setModules({screenMirror: false});
+  const blockedMirror = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'rtc:screen',
+    fields: {signal: {kind: 'offer', sdp: 'v=0'}},
+  });
+  check(
+    '21. Espelhamento desligado no par bloqueia a sinalização',
+    blockedMirror.ok === false && blockedMirror.error === 'module_disabled',
+    blockedMirror.error
+  );
+
+  a.service.setModules({screenMirror: true});
+  b.service.setModules({screenMirror: true});
+  const relayed = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'rtc:screen',
+    fields: {signal: {kind: 'offer', sdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1'}},
+  });
+  const signalEvent = await waitEvent(
+    eventsB,
+    (event) => event.type === 'rtc:signal' && event.module === 'screenMirror',
+    8000,
+    'rtc:signal no par'
+  );
+  check(
+    '22. Sinalização WebRTC do espelhamento chega ao par cifrada',
+    relayed.ok === true && signalEvent.signal.kind === 'offer',
+    signalEvent.signal.kind
+  );
+
+  a.service.setModules({wirelessAudioSink: true});
+  b.service.setModules({wirelessAudioSink: true});
+  const audioAck = await b.service.moduleAction({
+    deviceId: infoA.deviceId,
+    type: 'audio:start',
+    fields: {quality: 'stable', port: 1717},
+  });
+  check(
+    '23. Celular pede o áudio e o PC captura para o IP da sessão',
+    audioAck.ok === true && phase3.captures.length > 0 && phase3.captures[0].quality === 'stable',
+    audioAck.ok ? `host ${phase3.captures[0].host}` : audioAck.error
+  );
+  const audioStop = await b.service.moduleAction({deviceId: infoA.deviceId, type: 'audio:stop'});
+  check('24. Parada da transmissão responde ACK', audioStop.ok === true, audioStop.error);
+
+  const pointer = await a.service.streamControl({action: 'pointer', x: 0.5, y: 0.25, kind: 'click'});
+  check(
+    '25. Toque do celular vira clique no cursor do PC',
+    pointer.ok === true && phase3.pointers.length > 0 && phase3.pointers[0].x === 0.5,
+    JSON.stringify(pointer)
+  );
 } catch (error) {
   failures += 1;
   console.error('✘ Erro fatal no teste:', error);

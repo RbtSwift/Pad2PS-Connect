@@ -108,6 +108,12 @@ export interface BridgeMediaState {
   player?: string;
 }
 
+export interface RtcSignal {
+  kind: 'offer' | 'answer' | 'candidate' | 'hangup';
+  sdp?: string;
+  candidate?: unknown;
+}
+
 export type BridgeEvent =
   | {type: 'device'; device: BridgeDevice}
   | {type: 'device:lost'; id: string}
@@ -133,6 +139,9 @@ export type BridgeEvent =
   | {type: 'media:control'; action: string; value?: number; ok: boolean}
   | {type: 'modules:updated'; modules: Record<string, boolean>}
   | {type: 'modules:remote'; modules: Record<string, boolean>}
+  /** Sinalização WebRTC repassada pelo par (a mídia não passa pelo barramento). */
+  | {type: 'rtc:signal'; module: string; signal: RtcSignal}
+  | {type: 'stream:audio'; status: Record<string, unknown>}
   | {type: 'module:blocked'; module: string}
   | {
       type: 'automation:triggered';
@@ -268,6 +277,19 @@ export interface LanBridge {
     timeoutMs?: number;
   }): Promise<BridgeAck>;
   localPowerInfo?(): Promise<BridgePowerInfo>;
+  /* ---- Fase 3: streaming e exploração remota ---- */
+  streamControl?(opts: {action: string; [key: string]: unknown}): Promise<Record<string, unknown>>;
+  desktopSources?(): Promise<
+    {id: string; name: string; displayId: string; thumbnail: string}[]
+  >;
+  selectCaptureSource?(opts: {sourceId: string}): Promise<{ok: boolean; sourceId: string}>;
+  sendRtcSignal?(opts: {type: string; signal: RtcSignal}): Promise<BridgeAck>;
+  audioReceiver?(opts: {
+    action: 'start' | 'stop' | 'status';
+    port?: number;
+    bufferMs?: number;
+  }): Promise<Record<string, unknown>>;
+  storageStatus?(): Promise<{granted: boolean; hint?: string}>;
   sendRichAction?(opts: {
     deviceId: string;
     notifId: string;

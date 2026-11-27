@@ -1,6 +1,6 @@
 # Arquitetura e manutenção do Pad2PS-Connect
 
-Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.0.4` e serve como ponto de partida
+Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.0.5` e serve como ponto de partida
 para outra pessoa ou IA continuar o trabalho. Tudo aqui foi verificado nos arquivos deste repositório;
 configuração de contas, segredos e lojas externas não pode ser inferida do código.
 
@@ -20,7 +20,7 @@ registra a limitação nos Logs de Rede.
 
 ## Arquivos principais
 
-- `package.json`: versão única da família (`1.0.4`), scripts de build/empacotamento.
+- `package.json`: versão única da família (`1.0.5`), scripts de build/empacotamento.
 - `src/App.tsx`: composição da UI e assinatura de eventos (`pairing:incoming`, `pairing:accepted`, arquivos,
   clipboard, notificações, chamadas).
 - `src/services/connectService.ts`: ponte para o bridge, persistência (`localStorage`), logs de rede,
@@ -143,11 +143,11 @@ App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo ar
 6. Teste em aparelho real: pareamento (mesmo código nos dois), recusa, QR, notificações e gravação em
    `Downloads/Pad2PS-Connect`.
 
-## Barramento de módulos e formato dos pacotes (1.0.4)
+## Barramento de módulos e formato dos pacotes (1.0.5)
 
 Toda mensagem de controle é **uma linha JSON** cifrada com AES-256-GCM (`{enc:1, iv, tag, data}`)
 sobre a sessão TCP autenticada por ECDH + código SAS. A partir da 1.0.3 nenhuma ação fica só na UI:
-cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK. A 1.0.4
+cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK. A 1.0.5
 acrescenta cinco módulos opcionais (16 no total) mantendo o mesmo envelope e o mesmo gate.
 
 | Campo | Descrição |
@@ -187,7 +187,7 @@ Envio de arquivos continua em `file:offer` → `file:accept` → `file:chunk` (b
 | `appAudioMixer` | `audio:mixer`, `audio:stream` | `pactl list sink-inputs` e `set-sink-input-volume`/`set-sink-input-mute` por aplicativo (PipeWire/PulseAudio) |
 | `richNotifications` | `notification` (com ações), `rich:action` | `Notification.Action` → `PendingIntent`/`RemoteInput` executados no Android; dispensar (`actionIndex: -1`) nos dois aparelhos |
 
-### Módulos opcionais da Fase 2 (1.0.4)
+### Módulos opcionais da Fase 2 (1.0.5)
 
 Todos usam o mesmo envelope `{t, id, module, ...campos}` e respondem com ACK. Payloads:
 
@@ -269,9 +269,85 @@ Ações: `pause_media`, `desktop_alert`, `sync_clipboard`, `mute_volume`, `open_
 ### Teste do barramento
 
 ```bash
-node scripts/test-lan-modules.mjs   # dois LanService reais em TCP 1716, 36 verificações
+node scripts/test-lan-modules.mjs   # dois LanService reais em TCP 1716, 45 verificações
 ```
 
 O teste cobre os 16 módulos: pareamento SAS, shell real, clipboard, arquivos, links, MPRIS, notificações,
 chamadas, SMS, specs, entrada, automações, gate, processos, energia/WOL, lanterna (recusa explícita no PC),
 mixer por aplicativo e ações de notificação. `system.*` é substituído por stubs para não tocar o desktop.
+
+## Fase 3 — streaming e exploração remota (1.0.5)
+
+A 1.0.5 fecha o gerenciador em **20 módulos**. Os três módulos de streaming
+(`wirelessAudioSink`, `remoteCameraMic`, `screenMirror`) nascem **desligados**
+(`DEFAULT_MODULES` no Desktop e `DEFAULT_OFF` no `LanEngine`), então nenhum pacote de
+mídia trafega antes de o usuário ativar. `remoteFileBrowser` nasce ligado, como os
+módulos de produtividade.
+
+### Arquivos novos
+
+| Camada | Arquivo | Papel |
+| --- | --- | --- |
+| Desktop | `desktop/lan/fsbrowser.cjs` | listar/criar/renomear/excluir/baixar com sandbox em `os.homedir()` e classificação por tipo |
+| Desktop | `desktop/lan/streaming.cjs` | captura `parec`/`pw-record` → UDP 1717, microfone virtual (`pactl`), `v4l2loopback`, ponteiro |
+| Desktop | `desktop/electron-main.cjs` | `desktopCapturer`, `setDisplayMediaRequestHandler` (PipeWire portal no Wayland) |
+| Android | `LanFileBrowser.java` | pastas públicas (`Download`, `DCIM`, `Documents`, `Music`, `Pictures`), `MANAGE_EXTERNAL_STORAGE` e canonicalização anti-traversal |
+| Android | `LanAudioPlayer.java` | `DatagramSocket` 1717 + `AudioTrack` PCM 16-bit 48 kHz (buffer 60/240 ms) |
+| UI | `src/services/rtc.ts` | `RTCPeerConnection` sem STUN/TURN, sinalização pela 1716, ICE e ciclo de vida |
+| UI | `RemoteFileBrowserModule.tsx`, `WirelessAudioSinkModule.tsx`, `RemoteCameraMicModule.tsx`, `ScreenMirrorModule.tsx` | interfaces dos 4 módulos |
+
+### Payloads novos na porta 1716 (todos com ACK)
+
+```jsonc
+{"t":"action","id":"a1","type":"fs:list","module":"remoteFileBrowser","path":"/storage/emulated/0/Download"}
+{"t":"action","type":"fs:mkdir","module":"remoteFileBrowser","path":"/storage/emulated/0/Download","name":"Nova"}
+{"t":"action","type":"fs:rename","module":"remoteFileBrowser","path":".../foto.jpg","name":"retrato.jpg"}
+{"t":"action","type":"fs:delete","module":"remoteFileBrowser","path":".../foto.jpg"}
+{"t":"action","type":"fs:download","module":"remoteFileBrowser","path":".../video.mp4"}  // responde transferId e envia file:offer
+{"t":"action","type":"audio:start","module":"wirelessAudioSink","quality":"low|stable","port":1717}
+{"t":"action","type":"audio:stop","module":"wirelessAudioSink"}
+{"t":"action","type":"audio:stats","module":"wirelessAudioSink"}
+{"t":"action","type":"rtc:screen","module":"screenMirror","signal":{"kind":"offer","sdp":"v=0..."}}
+{"t":"action","type":"rtc:camera","module":"remoteCameraMic","signal":{"kind":"candidate","candidate":{...}}}
+{"t":"action","type":"rtc:audio","module":"wirelessAudioSink","signal":{"kind":"answer","sdp":"..."}}
+{"t":"action","type":"pointer:click","module":"screenMirror","x":0.42,"y":0.61,"kind":"click"}
+```
+
+Respostas de listagem trazem `{path,parent,roots[],entries[{name,path,type,kind,size,modifiedAt}]}`
+(no Android também `storageGranted`). A recusa por módulo desligado continua sendo
+`{"ok":false,"error":"module_disabled"}`, avaliada nos dois lados.
+
+### Fluxo de streaming
+
+1. **Áudio do sistema**: a UI (PC ou celular) pede `audio:start` com a qualidade; o PC
+   calcula o IP pela própria sessão TCP, sobe `parec --format=s16le --rate=48000
+   --channels=2 --latency-msec=20|60` e envia blocos PCM por UDP 1717. No Android,
+   `LanAudioPlayer` abre o `AudioTrack` com buffer de 60 ms (baixa latência) ou 240 ms
+   (estável) e reporta `receivedBytes`.
+2. **Câmera/microfone do celular**: o WebView captura com `getUserMedia` (áudio e vídeo
+   liberados em `MainActivity.grantCameraResources`), cria o `RTCPeerConnection` e manda
+   offer pela 1716. O Desktop responde pela mesma sessão e renderiza o `MediaStream`.
+   O microfone virtual é criado sob demanda com `pactl load-module module-null-sink`
+   + `module-remap-source` (`pad2ps_mic_source`).
+3. **Espelhamento**: `desktopCapturer.getSources` popula o seletor; ao iniciar,
+   `setDisplayMediaRequestHandler` devolve a fonte escolhida (no Wayland o diálogo do
+   PipeWire ScreenCast aparece) e o vídeo vai por WebRTC. O toque normalizado no celular
+   vira `pointer:click`, executado com `ydotool` (Wayland) ou `xdotool` (X11).
+
+### Requisitos opcionais e limitações explícitas
+
+- Linux: `pipewire-pulse` (`parec`/`pactl`) para áudio e microfone virtual;
+  `v4l2loopback` para `/dev/video*`; `ydotool`/`xdotool` para o cursor.
+- Windows: sem loopback WASAPI nativo o áudio do sistema responde
+  `wasapi_loopback_nao_suportado`; webcam virtual (`/dev/video*`) é específica do Linux.
+- Android: navegação fora das pastas públicas exige `MANAGE_EXTERNAL_STORAGE`; sem isso a
+  UI mostra o botão de concessão e a listagem informa `storageGranted:false`.
+- O gate é sempre reavaliado: desligar o módulo no meio de uma transmissão corta o próximo
+  pacote de controle e o receptor encerra o `AudioTrack`/peer.
+
+### Verificação
+
+`node scripts/test-lan-modules.mjs` sobe dois `LanService` reais em TCP local e cobre
+**45 verificações**, incluindo os 20 módulos registrados, padrões desligados, listar/criar/
+renomear/excluir remotos, bloqueio da sinalização com o módulo desligado, relay WebRTC,
+captura de áudio para o IP da sessão e o toque virando clique.

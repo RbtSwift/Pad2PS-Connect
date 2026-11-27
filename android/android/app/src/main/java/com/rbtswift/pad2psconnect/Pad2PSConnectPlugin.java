@@ -369,6 +369,38 @@ public class Pad2PSConnectPlugin extends Plugin {
         });
     }
 
+    /* ---------------- módulos avançados da Fase 3 ---------------- */
+
+    /** Envia sinalização WebRTC (offer/answer/candidate) ao PC. */
+    @PluginMethod
+    public void sendRtcSignal(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.sendRtcSignal(
+                c.getString("type", "rtc:screen"), c.getObject("signal")))));
+    }
+
+    /** Reprodução do áudio do PC (UDP) ou status do receptor no celular. */
+    @PluginMethod
+    public void audioReceiver(PluginCall call) {
+        runAsync(call, c -> {
+            String action = c.getString("action", "status");
+            Integer port = c.getInt("port", 1717);
+            Integer buffer = c.getInt("bufferMs", 60);
+            if ("start".equals(action)) {
+                c.resolve(toJSObject(LanAudioPlayer.start(port, 48000, 2, buffer)));
+            } else if ("stop".equals(action)) {
+                c.resolve(toJSObject(LanAudioPlayer.stop()));
+            } else {
+                c.resolve(toJSObject(LanAudioPlayer.status()));
+            }
+        });
+    }
+
+    /** Estado do acesso a arquivos (Scoped Storage / MANAGE_EXTERNAL_STORAGE). */
+    @PluginMethod
+    public void storageStatus(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(LanFileBrowser.status())));
+    }
+
     /** Magic Packet UDP 9 com o MAC/broadcast capturados no pareamento. */
     @PluginMethod
     public void wakeOnLan(PluginCall call) {

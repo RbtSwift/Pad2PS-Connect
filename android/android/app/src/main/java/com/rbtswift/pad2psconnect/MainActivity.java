@@ -30,6 +30,7 @@ public class MainActivity extends BridgeActivity {
     private static final int LOCATION_REQUEST_CODE = 4716;
 
     private PermissionRequest pendingCameraRequest;
+    private final List<String> pendingResources = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,31 +118,47 @@ public class MainActivity extends BridgeActivity {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestCameraPermission() {
-        if (hasCameraPermission()) return;
-        ActivityCompat.requestPermissions(
-                this, new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST_CODE);
+    private boolean hasAudioPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** Concede apenas o vídeo da câmera; áudio e demais recursos seguem o fluxo padrão. */
+    private void requestCameraPermission() {
+        if (hasCameraPermission() && hasAudioPermission()) return;
+        ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO},
+                CAMERA_REQUEST_CODE);
+    }
+
+    /**
+     * Concede câmera e microfone ao WebView (QR Code, webcam remota e microfone
+     * remoto da Fase 3). Demais recursos seguem o fluxo padrão do WebView.
+     */
     private void grantCameraResources(PermissionRequest request) {
-        boolean wantsVideo = false;
+        List<String> wanted = new ArrayList<>();
         for (String resource : request.getResources()) {
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                wantsVideo = true;
-                break;
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                    || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                wanted.add(resource);
             }
         }
-        if (!wantsVideo) {
-            // O app só usa a câmera; áudio e demais recursos seguem negados.
+        if (wanted.isEmpty()) {
             request.deny();
             return;
         }
-        if (hasCameraPermission()) {
-            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        boolean missing = false;
+        for (String resource : wanted) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && !hasCameraPermission()) missing = true;
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && !hasAudioPermission()) missing = true;
+        }
+        if (!missing) {
+            request.grant(wanted.toArray(new String[0]));
             return;
         }
         pendingCameraRequest = request;
+        pendingResources.clear();
+        pendingResources.addAll(wanted);
         requestCameraPermission();
     }
 
@@ -162,10 +179,20 @@ public class MainActivity extends BridgeActivity {
         PermissionRequest pending = pendingCameraRequest;
         pendingCameraRequest = null;
         if (pending == null) return;
-        if (granted) {
-            pending.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
-        } else {
+        List<String> grant = new ArrayList<>();
+        for (String resource : pendingResources) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && hasCameraPermission()) {
+                grant.add(resource);
+            }
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && hasAudioPermission()) {
+                grant.add(resource);
+            }
+        }
+        pendingResources.clear();
+        if (grant.isEmpty()) {
             pending.deny();
+        } else {
+            pending.grant(grant.toArray(new String[0]));
         }
     }
 }

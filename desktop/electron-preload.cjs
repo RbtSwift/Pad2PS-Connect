@@ -37,6 +37,10 @@ contextBridge.exposeInMainWorld('pad2psConnect', {
   moduleAction: invoke('lan:moduleAction'),
   localPowerInfo: invoke('lan:localPowerInfo'),
   sendRichAction: invoke('lan:sendRichAction'),
+  /* Módulos avançados da Fase 3 (streaming e arquivos remotos). */
+  streamControl: invoke('lan:streamControl'),
+  desktopSources: invoke('lan:desktopSources'),
+  selectCaptureSource: invoke('lan:selectCaptureSource'),
   onEvent: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('pad2ps:event', handler);

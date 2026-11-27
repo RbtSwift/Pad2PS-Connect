@@ -8,7 +8,7 @@
  * em vez de executados silenciosamente.
  */
 
-/** Os 16 módulos funcionais do produto (11 base + 5 opcionais da Fase 2). */
+/** Os 20 módulos funcionais do produto (11 base + 5 da Fase 2 + 4 da Fase 3). */
 const MODULE_IDS = [
   'findDevice',
   'commands',
@@ -26,6 +26,10 @@ const MODULE_IDS = [
   'deviceFinder',
   'appAudioMixer',
   'richNotifications',
+  'remoteFileBrowser',
+  'wirelessAudioSink',
+  'remoteCameraMic',
+  'screenMirror',
 ];
 
 const DEFAULT_MODULES = {
@@ -45,6 +49,11 @@ const DEFAULT_MODULES = {
   deviceFinder: true,
   appAudioMixer: true,
   richNotifications: true,
+  // Streaming consome bateria e CPU: nasce desligado até o usuário ativar.
+  remoteFileBrowser: true,
+  wirelessAudioSink: false,
+  remoteCameraMic: false,
+  screenMirror: false,
 };
 
 /** Tipo de quadro do protocolo -> módulo responsável. */
@@ -99,6 +108,23 @@ const TYPE_TO_MODULE = {
   'audio:stream': 'appAudioMixer',
 
   'rich:action': 'richNotifications',
+
+  'fs:list': 'remoteFileBrowser',
+  'fs:mkdir': 'remoteFileBrowser',
+  'fs:rename': 'remoteFileBrowser',
+  'fs:delete': 'remoteFileBrowser',
+  'fs:download': 'remoteFileBrowser',
+  'fs:upload': 'remoteFileBrowser',
+
+  'audio:start': 'wirelessAudioSink',
+  'audio:stop': 'wirelessAudioSink',
+  'audio:stats': 'wirelessAudioSink',
+  'rtc:audio': 'wirelessAudioSink',
+
+  'rtc:camera': 'remoteCameraMic',
+
+  'rtc:screen': 'screenMirror',
+  'pointer:click': 'screenMirror',
 };
 
 /** Tipos que carregam ação executável no par remoto (roteados com ACK). */
@@ -119,6 +145,19 @@ const ACTION_TYPES = new Set([
   'audio:mixer',
   'audio:stream',
   'rich:action',
+  'fs:list',
+  'fs:mkdir',
+  'fs:rename',
+  'fs:delete',
+  'fs:download',
+  'fs:upload',
+  'audio:start',
+  'audio:stop',
+  'audio:stats',
+  'rtc:audio',
+  'rtc:camera',
+  'rtc:screen',
+  'pointer:click',
 ]);
 
 /** Rótulos exibidos na UI e nos logs de diagnóstico. */
@@ -139,6 +178,10 @@ const MODULE_LABELS = {
   deviceFinder: 'Localizador & Lanterna',
   appAudioMixer: 'Mixer de Áudio por Aplicativo',
   richNotifications: 'Notificações com Ações Rápidas',
+  remoteFileBrowser: 'Navegador de Arquivos Remoto',
+  wirelessAudioSink: 'Áudio sem Fio (PC → Celular)',
+  remoteCameraMic: 'Câmera e Microfone do Celular',
+  screenMirror: 'Segunda Tela / Espelhamento',
 };
 
 /** Categoria de cada módulo na grade da interface. */
@@ -159,6 +202,10 @@ const MODULE_CATEGORIES = {
   deviceFinder: 'controle',
   appAudioMixer: 'controle',
   richNotifications: 'sistema',
+  remoteFileBrowser: 'transferencia',
+  wirelessAudioSink: 'controle',
+  remoteCameraMic: 'controle',
+  screenMirror: 'controle',
 };
 
 function normalizeModules(raw) {

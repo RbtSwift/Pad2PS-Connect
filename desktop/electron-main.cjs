@@ -8,7 +8,17 @@
  * clipboard real, abertura de URL no navegador padrão e abertura do Launcher.
  */
 
-const {app, BrowserWindow, ipcMain, clipboard, shell, screen, Notification} = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  clipboard,
+  shell,
+  screen,
+  session,
+  desktopCapturer,
+  Notification,
+} = require('electron');
 const fs = require('fs');
 const path = require('path');
 const {LanService} = require('./lan/service.cjs');
@@ -17,6 +27,8 @@ let mainWindow = null;
 let service = null;
 let clipboardTimer = null;
 let lastClipboardText = '';
+/** Fonte escolhida na UI para o espelhamento de tela (getDisplayMedia). */
+let captureSourceId = '';
 
 function downloadsFolder() {
   return path.join(app.getPath('downloads'), 'Pad2PS Connect');
@@ -170,6 +182,24 @@ const handlers = {
   'lan:setCommands': (options) => service.setCommands((options && options.commands) || []),
   'lan:mediaState': () => service.mediaState(),
   'lan:moduleAction': (options) => service.moduleAction(options || {}),
+  'lan:streamControl': (options) => service.streamControl(options || {}),
+  'lan:selectCaptureSource': (options) => {
+    captureSourceId = String((options && options.sourceId) || '');
+    return {ok: true, sourceId: captureSourceId};
+  },
+  'lan:desktopSources': async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: {width: 320, height: 180},
+      fetchWindowIcons: true,
+    });
+    return sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      displayId: source.display_id || '',
+      thumbnail: source.thumbnail && !source.thumbnail.isEmpty() ? source.thumbnail.toDataURL() : '',
+    }));
+  },
   'lan:localPowerInfo': () => service.localPowerInfo(),
   'lan:sendRichAction': (options) => service.sendRichAction(options || {}),
 };
@@ -219,6 +249,24 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Captura de tela via PipeWire ScreenCast portal (Wayland) ou X11.
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({types: ['screen', 'window']});
+      const chosen =
+        sources.find((source) => source.id === captureSourceId) ||
+        sources.find((source) => source.id.startsWith('screen')) ||
+        sources[0];
+      if (!chosen) {
+        callback({});
+        return;
+      }
+      callback({video: chosen});
+    } catch {
+      callback({});
+    }
+  });
+
   registerIpc();
   createService();
   createWindow();

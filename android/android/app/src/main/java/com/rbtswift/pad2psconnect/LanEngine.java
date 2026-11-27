@@ -643,8 +643,14 @@ public class LanEngine implements LanSession.Host {
     private static final String[] MODULE_IDS = {
             "findDevice", "commands", "clipboard", "files", "media", "notifications",
             "sms", "specs", "input", "automations", "moduleManager",
-            "taskManager", "powerSession", "deviceFinder", "appAudioMixer", "richNotifications"
+            "taskManager", "powerSession", "deviceFinder", "appAudioMixer", "richNotifications",
+            "remoteFileBrowser", "wirelessAudioSink", "remoteCameraMic", "screenMirror"
     };
+
+    /** Módulos de streaming nascem desligados (economia de bateria e CPU). */
+    private static final java.util.Set<String> DEFAULT_OFF = new java.util.HashSet<>(java.util.Arrays.asList(
+            "wirelessAudioSink", "remoteCameraMic", "screenMirror"
+    ));
 
     /** Estado ativo/inativo dos módulos (persistido em SharedPreferences). */
     public JSONObject modules() {
@@ -655,7 +661,8 @@ public class LanEngine implements LanSession.Host {
         }
         JSONObject result = new JSONObject();
         for (String id : MODULE_IDS) {
-            boolean enabled = stored == null || !stored.has(id) || stored.optBoolean(id, true);
+            boolean fallback = !DEFAULT_OFF.contains(id);
+            boolean enabled = stored == null || !stored.has(id) ? fallback : stored.optBoolean(id, fallback);
             try {
                 result.put(id, enabled);
             } catch (Exception ignored) {
@@ -687,6 +694,45 @@ public class LanEngine implements LanSession.Host {
         }
         emit(LanSession.event("modules:updated", "modules", next));
         return next;
+    }
+
+    /**
+     * Envia sinalização WebRTC (offer/answer/candidate) ao Desktop. A mídia em si
+     * não passa pelo barramento: apenas o handshake, sempre com ACK e gate.
+     */
+    public JSONObject sendRtcSignal(String type, JSONObject signal) {
+        JSONObject result = new JSONObject();
+        String module = moduleForType(type);
+        try {
+            if (module.isEmpty()) {
+                result.put("ok", false);
+                result.put("error", "tipo_desconhecido");
+                return result;
+            }
+            if (!moduleEnabled(module)) {
+                result.put("ok", false);
+                result.put("error", "module_disabled");
+                return result;
+            }
+            JSONObject fields = new JSONObject();
+            fields.put("signal", signal == null ? new JSONObject() : signal);
+            boolean sent = false;
+            for (LanSession session : sessions.values()) {
+                if (!session.isReady()) continue;
+                JSONObject ack = session.sendAction(type, module, fields, 10000);
+                result.put("ack", ack);
+                sent = true;
+            }
+            result.put("ok", sent);
+            if (!sent) result.put("error", "sem_sessao");
+        } catch (Exception error) {
+            try {
+                result.put("ok", false);
+                result.put("error", error.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return result;
     }
 
     private boolean moduleEnabled(String moduleId) {
@@ -728,6 +774,23 @@ public class LanEngine implements LanSession.Host {
                 return "appAudioMixer";
             case "rich:action":
                 return "richNotifications";
+            case "fs:list":
+            case "fs:mkdir":
+            case "fs:rename":
+            case "fs:delete":
+            case "fs:download":
+            case "fs:upload":
+                return "remoteFileBrowser";
+            case "audio:start":
+            case "audio:stop":
+            case "audio:stats":
+            case "rtc:audio":
+                return "wirelessAudioSink";
+            case "rtc:camera":
+                return "remoteCameraMic";
+            case "rtc:screen":
+            case "pointer:click":
+                return "screenMirror";
             default:
                 return "";
         }
@@ -825,6 +888,80 @@ public class LanEngine implements LanSession.Host {
                             message.optString("replyText", ""));
                     session.sendAck(id, module, type, result.optBoolean("ok", false), result,
                             result.optString("error", ""));
+                    break;
+                }
+                case "fs:list": {
+                    JSONObject listing = LanFileBrowser.list(message.optString("path", ""));
+                    session.sendAck(id, module, type, true, listing, "");
+                    break;
+                }
+                case "fs:mkdir": {
+                    JSONObject created = LanFileBrowser.mkdir(
+                            message.optString("path", ""), message.optString("name", ""));
+                    session.sendAck(id, module, type, true, created, "");
+                    break;
+                }
+                case "fs:rename": {
+                    JSONObject renamed = LanFileBrowser.rename(
+                            message.optString("path", ""), message.optString("name", ""));
+                    session.sendAck(id, module, type, true, renamed, "");
+                    break;
+                }
+                case "fs:delete": {
+                    JSONObject removed = LanFileBrowser.delete(message.optString("path", ""));
+                    session.sendAck(id, module, type, true, removed, "");
+                    break;
+                }
+                case "fs:download": {
+                    java.io.File file = LanFileBrowser.resolve(message.optString("path", ""));
+                    if (file.isDirectory()) {
+                        session.sendAck(id, module, type, false, null, "nao_e_arquivo");
+                        break;
+                    }
+                    String transferId = session.sendFile(file, file.getName());
+                    JSONObject result = new JSONObject();
+                    result.put("transferId", transferId);
+                    result.put("name", file.getName());
+                    result.put("size", file.length());
+                    session.sendAck(id, module, type, true, result, "");
+                    break;
+                }
+                case "audio:start": {
+                    int bufferMs = "stable".equalsIgnoreCase(message.optString("quality", "low")) ? 240 : 60;
+                    JSONObject result = LanAudioPlayer.start(
+                            message.optInt("port", 1717), 48000, 2, bufferMs);
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    if (result.optBoolean("ok", false)) {
+                        emit(LanSession.event("log", "message",
+                                "Áudio do PC chegando em tempo real (UDP " + message.optInt("port", 1717) + ")."));
+                    }
+                    break;
+                }
+                case "audio:stop": {
+                    JSONObject result = LanAudioPlayer.stop();
+                    session.sendAck(id, module, type, true, result, "");
+                    break;
+                }
+                case "audio:stats": {
+                    session.sendAck(id, module, type, true, LanAudioPlayer.status(), "");
+                    break;
+                }
+                case "rtc:audio":
+                case "rtc:camera":
+                case "rtc:screen": {
+                    JSONObject relay = new JSONObject();
+                    relay.put("module", module);
+                    relay.put("signal", message.optJSONObject("signal") == null
+                            ? new JSONObject() : message.optJSONObject("signal"));
+                    emit(LanSession.event("rtc:signal", "signal", relay));
+                    session.sendAck(id, module, type, true, new JSONObject().put("relayed", true), "");
+                    break;
+                }
+                case "pointer:click": {
+                    session.sendAck(id, module, type, false, null, "requires_desktop");
+                    emit(LanSession.event("log", "message",
+                            "Controle do cursor disponível apenas no Desktop."));
                     break;
                 }
                 case "command": {

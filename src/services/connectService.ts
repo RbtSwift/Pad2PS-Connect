@@ -33,6 +33,7 @@ import type {
   BridgeAudioStream,
   BridgeDevice,
   BridgeEvent,
+  RtcSignal,
   BridgeFilePayload,
   BridgeMediaState,
   BridgePowerInfo,
@@ -133,6 +134,8 @@ export type ConnectServiceEvent =
   | {type: 'media:state'; state: MediaTrackState}
   | {type: 'module:blocked'; module: string}
   | {type: 'modules:updated'; plugins: Record<PluginId, boolean>}
+  | {type: 'rtc:signal'; module: string; signal: RtcSignal}
+  | {type: 'stream:audio'; status: Record<string, unknown>}
   | {type: 'automation:triggered'; triggerKey: string; actionKey: string; ok: boolean};
 
 export type ConnectServiceListener = (event: ConnectServiceEvent) => void;
@@ -593,6 +596,12 @@ class ConnectService {
         break;
       case 'modules:updated':
         this.applyModules(event.modules);
+        break;
+      case 'rtc:signal':
+        this.emit({type: 'rtc:signal', module: event.module, signal: event.signal});
+        break;
+      case 'stream:audio':
+        this.emit({type: 'stream:audio', status: event.status || {}});
         break;
       case 'module:blocked':
         this.addLog(`Pacote do módulo ${event.module} recusado: módulo desativado.`);
@@ -1204,6 +1213,10 @@ class ConnectService {
     deviceFinder: 'deviceFinder',
     appAudioMixer: 'appAudioMixer',
     richNotifications: 'richNotifications',
+    remoteFileBrowser: 'remoteFileBrowser',
+    wirelessAudioSink: 'wirelessAudioSink',
+    remoteCameraMic: 'remoteCameraMic',
+    screenMirror: 'screenMirror',
   };
 
   /** Ativa/desativa um módulo no backend; o gate vale para pacotes recebidos e enviados. */
@@ -1324,6 +1337,76 @@ class ConnectService {
       const message = (error as Error).message;
       this.addLog(`Falha na ação "${actionType}" em ${target.name}: ${message}`);
       return {ok: false, error: message};
+    }
+  }
+
+  /* ---------------- Fase 3: streaming e arquivos remotos ---------------- */
+
+  /** Envia offer/answer/candidate WebRTC ao par (o gate do módulo é aplicado nos dois lados). */
+  async sendRtcSignal(
+    target: Device | null,
+    module: 'screen' | 'camera' | 'audio',
+    signal: RtcSignal
+  ): Promise<BridgeAck> {
+    return this.moduleAction(target, `rtc:${module}`, {signal}, 12_000);
+  }
+
+  /** Controle local dos recursos de streaming do Desktop. */
+  async streamControl(
+    action: string,
+    fields: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
+    if (!this.bridge || typeof this.bridge.streamControl !== 'function') {
+      return {ok: false, error: 'streaming_requires_desktop'};
+    }
+    try {
+      return await this.bridge.streamControl({action, ...fields});
+    } catch (error) {
+      return {ok: false, error: (error as Error).message};
+    }
+  }
+
+  async desktopSources(): Promise<{id: string; name: string; displayId: string; thumbnail: string}[]> {
+    if (!this.bridge || typeof this.bridge.desktopSources !== 'function') return [];
+    try {
+      return await this.bridge.desktopSources();
+    } catch {
+      return [];
+    }
+  }
+
+  async selectCaptureSource(sourceId: string): Promise<void> {
+    if (!this.bridge || typeof this.bridge.selectCaptureSource !== 'function') return;
+    try {
+      await this.bridge.selectCaptureSource({sourceId});
+    } catch {
+      /* seleção inválida: o main usa a tela principal */
+    }
+  }
+
+  /** Receptor de áudio UDP do celular (Android); no Desktop é no-op. */
+  async audioReceiver(
+    action: 'start' | 'stop' | 'status',
+    fields: {port?: number; bufferMs?: number} = {}
+  ): Promise<Record<string, unknown>> {
+    if (!this.bridge || typeof this.bridge.audioReceiver !== 'function') {
+      return {ok: false, error: 'apenas_android'};
+    }
+    try {
+      return await this.bridge.audioReceiver({action, ...fields});
+    } catch (error) {
+      return {ok: false, error: (error as Error).message};
+    }
+  }
+
+  async storageStatus(): Promise<{granted: boolean; hint?: string}> {
+    if (!this.bridge || typeof this.bridge.storageStatus !== 'function') {
+      return {granted: true};
+    }
+    try {
+      return await this.bridge.storageStatus();
+    } catch {
+      return {granted: false};
     }
   }
 

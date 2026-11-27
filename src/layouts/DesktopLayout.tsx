@@ -14,6 +14,10 @@ import {PowerSessionModule} from '../components/PowerSessionModule';
 import {PresentationModule} from '../components/PresentationModule';
 import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
 import {RichNotificationsModule} from '../components/RichNotificationsModule';
+import {RemoteCameraMicModule} from '../components/RemoteCameraMicModule';
+import {RemoteFileBrowserModule} from '../components/RemoteFileBrowserModule';
+import {ScreenMirrorModule} from '../components/ScreenMirrorModule';
+import {WirelessAudioSinkModule} from '../components/WirelessAudioSinkModule';
 import {Sidebar} from '../components/Sidebar';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
 import {TaskManagerModule} from '../components/TaskManagerModule';
@@ -247,7 +251,11 @@ export function DesktopLayout({
     showModule('powerSession', 'sistema') ||
     showModule('deviceFinder', 'controle') ||
     showModule('appAudioMixer', 'controle') ||
-    showModule('richNotifications', 'sistema');
+    showModule('richNotifications', 'sistema') ||
+    showModule('remoteFileBrowser', 'transferencia') ||
+    showModule('wirelessAudioSink', 'controle') ||
+    showModule('remoteCameraMic', 'controle') ||
+    showModule('screenMirror', 'controle');
 
   const isConnected = selectedDevice?.state === 'connected';
   const showWorkspaceModules = selectedDevice === null || isConnected;
@@ -497,6 +505,38 @@ export function DesktopLayout({
                     isConnected={isConnected}
                     onLoad={onLoadAudioStreams}
                     onSetStream={onSetAudioStream}
+                  />
+                )}
+
+                {showModule('remoteFileBrowser', 'transferencia') && (
+                  <RemoteFileBrowserModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+
+                {showModule('wirelessAudioSink', 'controle') && (
+                  <WirelessAudioSinkModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+
+                {showModule('remoteCameraMic', 'controle') && (
+                  <RemoteCameraMicModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+
+                {showModule('screenMirror', 'controle') && (
+                  <ScreenMirrorModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
                   />
                 )}
 

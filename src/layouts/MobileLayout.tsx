@@ -27,6 +27,10 @@ import {PowerSessionModule} from '../components/PowerSessionModule';
 import {PresentationModule} from '../components/PresentationModule';
 import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
 import {RichNotificationsModule} from '../components/RichNotificationsModule';
+import {RemoteCameraMicModule} from '../components/RemoteCameraMicModule';
+import {RemoteFileBrowserModule} from '../components/RemoteFileBrowserModule';
+import {ScreenMirrorModule} from '../components/ScreenMirrorModule';
+import {WirelessAudioSinkModule} from '../components/WirelessAudioSinkModule';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
 import {TaskManagerModule} from '../components/TaskManagerModule';
 import {TouchpadModule} from '../components/TouchpadModule';
@@ -623,6 +627,34 @@ export function MobileLayout({
                     isConnected={isConnected}
                     onTorch={onTorch}
                     onAlert={onFinderAlert}
+                  />
+                )}
+                {enabledPlugins.remoteFileBrowser && (
+                  <RemoteFileBrowserModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+                {enabledPlugins.wirelessAudioSink && (
+                  <WirelessAudioSinkModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+                {enabledPlugins.remoteCameraMic && (
+                  <RemoteCameraMicModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
+                  />
+                )}
+                {enabledPlugins.screenMirror && (
+                  <ScreenMirrorModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    device={selectedDevice}
                   />
                 )}
                 {enabledPlugins.richNotifications && (

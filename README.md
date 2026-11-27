@@ -1,4 +1,4 @@
-# 🔗 Pad2PS Connect (`v1.0.4`)
+# 🔗 Pad2PS Connect (`v1.0.5`)
 
 Integração em rede local (Wi-Fi/LAN) entre **PC (Linux/Windows)** e **Android**, 100% offline e sem custo:
 descoberta automática de dispositivos, pareamento por código verificado (SAS) ou QR Code com criptografia,
@@ -123,9 +123,26 @@ Detalhes, armadilhas e checklist completo: [`MANUAL_EMPACOTAMENTO.md`](MANUAL_EM
 
 ---
 
+
+## Fase 3 — streaming e exploração remota (1.0.5)
+
+Quatro módulos novos fecham o gerenciador em **20 módulos** (os três de streaming vêm
+desligados por padrão):
+
+| Módulo | O que faz | Requisitos |
+| --- | --- | --- |
+| **Navegador de Arquivos Remoto** | Navega, baixa, envia, cria pasta, renomeia e exclui nos dois sentidos PC ↔ Android pela sessão cifrada | Android: permissão de arquivos; PC: sandbox na pasta pessoal |
+| **Áudio sem Fio (PC → Celular)** | Som do sistema em tempo real no celular/fones Bluetooth, com modo baixa latência (20 ms) ou estável (60 ms), bitrate visível | Linux: `pipewire-pulse` (`parec`) |
+| **Câmera e Microfone do Celular** | Webcam e mic do celular no PC via WebRTC P2P, preview, 720p/1080p e microfone virtual | Linux: `pipewire-pulse`; opcional `v4l2loopback` |
+| **Segunda Tela / Espelhamento** | Tela ou janela do PC no celular em paisagem, 720p/1080p, 30/60 FPS, toque controlando o cursor | Wayland: portal PipeWire; `ydotool`/`xdotool` para o cursor |
+
+Todos passam pelo gate do barramento: com o módulo desligado o par responde `module_disabled`
+e nenhum quadro de mídia circula. A sinalização WebRTC viaja na sessão TCP 1716 já cifrada;
+o áudio do sistema usa UDP 1717 apenas na rede local.
+
 ## 🇬🇧 English
 
-**Pad2PS Connect 1.0.4** is a fully offline local-network (Wi-Fi/LAN) bridge between **Linux/Windows PCs**
+**Pad2PS Connect 1.0.5** is a fully offline local-network (Wi-Fi/LAN) bridge between **Linux/Windows PCs**
 and **Android**: automatic discovery on UDP `1716`, authenticated TCP sessions (ECDH P-256 + AES-256-GCM,
 6-digit SAS or QR pairing), streamed file transfers, clipboard, media control, notifications, SMS, real
 hardware specs and a per-module gate enforced in the native backend.
@@ -198,3 +215,19 @@ Full payload reference, invariants and maintenance routine:
 Desenvolvido por **Pad2PS (Ravi Rosa)** — `pad2ps@eusolravi.com.br`
 Repositório oficial: [https://github.com/RbtSwift/Pad2PS-Connect](https://github.com/RbtSwift/Pad2PS-Connect)
 Licença MIT.
+
+## Phase 3 — streaming and remote exploration (1.0.5)
+
+Four new modules bring the manager to **20 modules** (the three streaming ones start
+disabled):
+
+| Module | What it does | Requirements |
+| --- | --- | --- |
+| **Remote File Browser** | Browse, download, upload, create, rename and delete in both directions PC ↔ Android over the encrypted session | Android: all-files access; PC: home-folder sandbox |
+| **Wireless Audio (PC → Phone)** | Real-time system audio on the phone/Bluetooth headphones, low-latency (20 ms) or stable (60 ms), visible bitrate | Linux: `pipewire-pulse` (`parec`) |
+| **Phone Camera & Microphone** | Phone webcam and mic on the PC over LAN WebRTC with preview, 720p/1080p and a virtual microphone | Linux: `pipewire-pulse`; optional `v4l2loopback` |
+| **Second Screen / Mirroring** | PC screen or window mirrored to the phone in landscape at 720p/1080p, 30/60 FPS, touch controlling the cursor | Wayland: PipeWire portal; `ydotool`/`xdotool` for the pointer |
+
+Every action is gated on both ends: with the module off the peer answers `module_disabled`
+and no media frame flows. The WebRTC handshake rides the encrypted TCP 1716 session while
+system audio uses UDP 1717 on the local network only.

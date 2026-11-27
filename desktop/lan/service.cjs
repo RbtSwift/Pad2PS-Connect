@@ -19,6 +19,8 @@ const {LanDiscovery} = require('./discovery.cjs');
 const {LanSession} = require('./session.cjs');
 const specsLib = require('./specs.cjs');
 const system = require('./system.cjs');
+const fsBrowser = require('./fsbrowser.cjs');
+const streaming = require('./streaming.cjs');
 const {ACTION_TYPES, moduleForType} = require('./modules.cjs');
 
 const VIRTUAL_IFACE = /^(docker|veth|virbr|br-|vmnet|vboxnet|tun|tap|zt|tailscale|wg|lo)/i;
@@ -1126,6 +1128,115 @@ class LanService extends EventEmitter {
           break;
         }
 
+        case 'fs:list': {
+          const listing = await fsBrowser.list(message.path);
+          ack.result = listing;
+          this.log(`Navegador remoto (${device.name}): ${listing.entries.length} item(ns) em ${listing.path}`);
+          break;
+        }
+
+        case 'fs:mkdir': {
+          const created = await fsBrowser.mkdir({path: message.path, name: message.name});
+          ack.result = created;
+          this.log(`Pasta criada pelo celular: ${created.path}`);
+          break;
+        }
+
+        case 'fs:rename': {
+          const renamed = await fsBrowser.rename({path: message.path, name: message.name});
+          ack.result = renamed;
+          this.log(`Item renomeado pelo celular: ${renamed.from} → ${renamed.path}`);
+          break;
+        }
+
+        case 'fs:delete': {
+          const removed = await fsBrowser.remove({path: message.path});
+          ack.result = removed;
+          this.log(`Item excluído pelo celular: ${removed.path}`);
+          break;
+        }
+
+        case 'fs:download': {
+          const file = await fsBrowser.info({path: message.path});
+          if (file.type === 'dir') {
+            ack.ok = false;
+            ack.error = 'nao_e_arquivo';
+            break;
+          }
+          const transferId = await session.sendFile({
+            name: file.name,
+            size: file.size,
+            filePath: file.path,
+          });
+          ack.result = {transferId, ...file};
+          this.log(`Arquivo enviado ao celular: ${file.name} (${file.size} bytes)`);
+          break;
+        }
+
+        case 'audio:start': {
+          const host = String(
+            (typeof session.remoteAddress === 'function' && session.remoteAddress()) ||
+              (session.socket && session.socket.remoteAddress) ||
+              ''
+          ).replace(/^::ffff:/, '');
+          const result = streaming.startAudioCapture({
+            host,
+            quality: String(message.quality || 'low'),
+            monitor: String(message.monitor || ''),
+          });
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = result.ok ? '' : String(result.error || 'audio_capture_failed');
+          this.emitEvent({type: 'stream:audio', status: streaming.audioStatus()});
+          this.log(
+            result.ok
+              ? `Áudio do sistema transmitido para ${device.name} (${result.host}:${result.port})`
+              : `Transmissão de áudio recusada: ${result.error}`
+          );
+          break;
+        }
+
+        case 'audio:stop': {
+          streaming.stopAudioCapture();
+          ack.result = streaming.audioStatus();
+          this.emitEvent({type: 'stream:audio', status: ack.result});
+          this.log(`Transmissão de áudio encerrada (${device.name})`);
+          break;
+        }
+
+        case 'audio:stats': {
+          ack.result = streaming.audioStatus();
+          break;
+        }
+
+        case 'rtc:audio':
+        case 'rtc:camera':
+        case 'rtc:screen': {
+          // Sinalização WebRTC: o Desktop apenas repassa ao próprio renderer, que
+          // mantém o RTCPeerConnection (aspecto de mídia fica fora do barramento).
+          this.emitEvent({
+            type: 'rtc:signal',
+            module: moduleId,
+            device: device || null,
+            signal: message.signal && typeof message.signal === 'object' ? message.signal : {},
+          });
+          ack.result = {relayed: true};
+          break;
+        }
+
+        case 'pointer:click': {
+          const moved = await streaming.pointerAction({
+            x: Number(message.x) || 0,
+            y: Number(message.y) || 0,
+            kind: String(message.kind || 'click'),
+            button: Number(message.button) || 1,
+          });
+          ack.ok = Boolean(moved.ok);
+          ack.result = moved;
+          ack.error = moved.ok ? '' : String(moved.error || 'pointer_failed');
+          break;
+        }
+
         default:
           ack.ok = false;
           ack.error = 'unsupported_type';
@@ -1136,6 +1247,46 @@ class LanService extends EventEmitter {
       ack.error = error.message;
     }
     void session.sendAck(ack);
+  }
+
+  /* ---------------- Fase 3: streaming e arquivos ---------------- */
+
+  /**
+   * Controle local dos recursos de streaming (o renderer chama via IPC).
+   * Ações de mídia do peer usam `moduleAction` e passam pelo gate de módulos.
+   */
+  async streamControl({action, host = '', quality = 'low', monitor = '', x = 0, y = 0, kind = 'click'} = {}) {
+    switch (String(action || '')) {
+      case 'audio-start': {
+        const result = streaming.startAudioCapture({host, quality, monitor});
+        this.emitEvent({type: 'stream:audio', status: streaming.audioStatus()});
+        this.log(
+          result.ok
+            ? `Áudio do sistema → ${host}:${result.port} (${result.quality}, ${result.sampleRate} Hz)`
+            : `Falha ao capturar áudio: ${result.error}`
+        );
+        return result;
+      }
+      case 'audio-stop': {
+        const status = streaming.stopAudioCapture();
+        this.emitEvent({type: 'stream:audio', status});
+        this.log('Transmissão de áudio encerrada neste PC');
+        return {ok: true, ...status};
+      }
+      case 'audio-status':
+        return streaming.audioStatus();
+      case 'virtual-mic': {
+        const result = await streaming.ensureVirtualMic();
+        this.log(result.ok ? `Microfone virtual pronto: ${result.source}` : `Microfone virtual: ${result.error}`);
+        return result;
+      }
+      case 'v4l2-status':
+        return streaming.v4l2Status();
+      case 'pointer':
+        return streaming.pointerAction({x, y, kind});
+      default:
+        return {ok: false, error: 'acao_desconhecida'};
+    }
   }
 
   /* ---------------- automações por contexto ---------------- */
