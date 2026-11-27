@@ -90,6 +90,8 @@ class LanSession {
     private final Socket socket;
     private final String role;
     private final Host host;
+    /** Token secreto do QR Code desta sessão (pareamento automático). */
+    private final String pairToken;
     private final InputStream input;
     private final OutputStream output;
     private final Object writeLock = new Object();
@@ -101,6 +103,7 @@ class LanSession {
     private byte[] transcript;
     private boolean ready;
     private boolean pairMode;
+    private boolean pairRequested;
     private boolean pendingPair;
     private boolean pairLocalAccepted;
     private boolean pairRemoteAccepted;
@@ -143,11 +146,13 @@ class LanSession {
         }
     }
 
-    LanSession(Socket socket, String role, Host host, boolean pairMode) throws Exception {
+    LanSession(Socket socket, String role, Host host, boolean pairMode, String pairToken)
+            throws Exception {
         this.socket = socket;
         this.role = role;
         this.host = host;
         this.pairMode = pairMode;
+        this.pairToken = pairToken == null ? "" : pairToken;
         this.keyPair = LanCrypto.generateKeyPair();
         this.input = new BufferedInputStream(socket.getInputStream());
         this.output = socket.getOutputStream();
@@ -208,7 +213,6 @@ class LanSession {
         frame.put("kind", identity.optString("kind", "phone"));
         frame.put("os", identity.optString("os"));
         frame.put("port", identity.optInt("port"));
-        frame.put("sessionPin", host.sessionPin());
         frame.put("fingerprint", identity.optString("fingerprint"));
         frame.put("battery", identity.opt("battery"));
         frame.put("charging", identity.optBoolean("charging"));
@@ -230,7 +234,8 @@ class LanSession {
             device.put("ip", socket.getInetAddress() == null ? "" : socket.getInetAddress().getHostAddress());
             device.put("port", source.optInt("port"));
             device.put("fingerprint", source.optString("fingerprint"));
-            device.put("pin", pairCode.isEmpty() ? source.optString("sessionPin") : pairCode);
+            // O código de 6 dígitos só existe depois do handshake da sessão.
+            device.put("pin", pairCode);
             device.put("battery", source.opt("battery"));
             device.put("charging", source.optBoolean("charging"));
             device.put("paired", ready);
@@ -326,6 +331,7 @@ class LanSession {
                     close("Conexão com o próprio dispositivo");
                     return;
                 }
+                if ("pair".equals(frame.optString("mode"))) pairMode = true;
                 computeKeys(frame.optString("pub"));
                 afterHello();
                 break;
@@ -353,6 +359,23 @@ class LanSession {
             case "auth:failed":
                 close(frame.optString("reason", "Autenticação recusada"));
                 break;
+            case "pair_request": {
+                if (!"responder".equals(role) || remote == null || !pairMode) return;
+                String token = frame.optString("token");
+                boolean auto = !pairToken.isEmpty() && !token.isEmpty()
+                        && LanCrypto.safeEquals(pairToken, token);
+                JSONObject ack = new JSONObject();
+                ack.put("t", "pair_request_ack");
+                ack.put("autoAccept", auto);
+                sendPlain(ack);
+                enterPairing(auto);
+                break;
+            }
+            case "pair_request_ack": {
+                if (!"initiator".equals(role) || !pairRequested) return;
+                enterPairing(frame.optBoolean("autoAccept") && !pairToken.isEmpty());
+                break;
+            }
             case "pair:accept": {
                 if (remote == null || !pendingPair) return;
                 String expected = LanCrypto.pairAcceptMac(transcript);
@@ -421,7 +444,8 @@ class LanSession {
 
     private void afterHello() throws Exception {
         if (pairMode) {
-            beginPairing();
+            // Iniciador pede o pareamento; o código só é derivado no pair_request_ack.
+            if ("initiator".equals(role)) requestPairing();
             return;
         }
         if (!"initiator".equals(role)) return;
@@ -433,11 +457,31 @@ class LanSession {
         sendPlain(event("auth", "proof", LanCrypto.proof(paired.optString("pairKey"), transcript)));
     }
 
-    /** Deriva o código SAS do transcript e abre a confirmação nos dois aparelhos. */
-    private void beginPairing() {
+    /** Solicita o pareamento pela conexão TCP já aberta. */
+    private void requestPairing() throws Exception {
+        pairRequested = true;
+        JSONObject request = new JSONObject();
+        request.put("t", "pair_request");
+        request.put("token", pairToken);
+        sendPlain(request);
+    }
+
+    /**
+     * Deriva o código SAS do transcript e abre a confirmação nos dois aparelhos.
+     * `auto` confirma automaticamente quando o token do QR Code confere.
+     */
+    private void enterPairing(boolean auto) throws Exception {
         pendingPair = true;
         pairCode = LanCrypto.pairingCode(transcript);
         host.onPairingPending(this, pairCode);
+        if (auto) {
+            pairLocalAccepted = true;
+            JSONObject accept = new JSONObject();
+            accept.put("t", "pair:accept");
+            accept.put("mac", LanCrypto.pairAcceptMac(transcript));
+            sendPlain(accept);
+            maybeFinishPairing();
+        }
     }
 
     /** Confirma o código exibido; a conclusão depende da confirmação dos dois lados. */
@@ -465,7 +509,6 @@ class LanSession {
             info.put("kind", identity.optString("kind", "phone"));
             info.put("os", identity.optString("os"));
             info.put("port", identity.optInt("port"));
-            info.put("sessionPin", host.sessionPin());
             info.put("fingerprint", identity.optString("fingerprint"));
             info.put("battery", identity.opt("battery"));
             info.put("charging", identity.optBoolean("charging"));

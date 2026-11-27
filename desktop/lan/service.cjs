@@ -19,15 +19,36 @@ const {LanDiscovery} = require('./discovery.cjs');
 const {LanSession} = require('./session.cjs');
 const specsLib = require('./specs.cjs');
 
-function localAddresses() {
+const VIRTUAL_IFACE = /^(docker|veth|virbr|br-|vmnet|vboxnet|tun|tap|zt|tailscale|wg|lo)/i;
+const WIFI_IFACE = /^(wl|wlan|wlp|wlo|ath|ra|wifi)/i;
+
+function ipv4Candidates() {
   const result = [];
   const interfaces = os.networkInterfaces();
-  Object.values(interfaces).forEach((entries) => {
+  Object.entries(interfaces).forEach(([name, entries]) => {
     (entries || []).forEach((entry) => {
-      if (entry && entry.family === 'IPv4' && !entry.internal) result.push(entry.address);
+      if (entry && entry.family === 'IPv4' && !entry.internal) {
+        result.push({name, address: entry.address});
+      }
     });
   });
   return result;
+}
+
+/** IP real da LAN/Wi-Fi (ignora 127.0.0.1, bridges virtuais e link-local). */
+function preferredLocalAddress() {
+  const candidates = ipv4Candidates().filter((item) => !item.address.startsWith('169.254.'));
+  const wifi = candidates.find((item) => WIFI_IFACE.test(item.name) && !VIRTUAL_IFACE.test(item.name));
+  const physical = candidates.find((item) => !VIRTUAL_IFACE.test(item.name));
+  const chosen = wifi || physical || candidates[0];
+  return chosen ? chosen.address : '';
+}
+
+function localAddresses() {
+  const preferred = preferredLocalAddress();
+  const all = ipv4Candidates().map((item) => item.address);
+  const ordered = preferred ? [preferred, ...all.filter((address) => address !== preferred)] : all;
+  return [...new Set(ordered)];
 }
 
 function execArgs(command, args, timeout = 4000) {
@@ -66,7 +87,8 @@ class LanService extends EventEmitter {
     this.server = null;
     this.port = 0;
     this.started = false;
-    this.sessionPin = this.store.sessionPin;
+    /** Token secreto do QR Code da sessão (autoriza o pareamento automático). */
+    this.pairToken = '';
     this.deviceName = this.store.identity.name || os.hostname();
     this.deviceType = 'pc';
     this.battery = {percentage: null, charging: false};
@@ -94,7 +116,9 @@ class LanService extends EventEmitter {
       return this.info();
     }
 
-    this.sessionPin = this.store.newSessionPin();
+    // Nenhum PIN é criado aqui: o código de 6 dígitos só nasce após o handshake
+    // TCP (pair_request_ack) de uma sessão real.
+    this.pairToken = require('crypto').randomBytes(16).toString('hex');
     this.battery = await specsLib.readBattery();
 
     this.server = net.createServer((socket) => this.onInboundSocket(socket));
@@ -108,7 +132,6 @@ class LanService extends EventEmitter {
     this.discovery = new LanDiscovery({
       identity: () => this.currentIdentity(),
       tcpPort: () => this.port,
-      sessionPin: () => this.sessionPin,
       log: (message) => this.log(message),
     });
     this.discovery.on('device', (device) => this.onDiscovered(device));
@@ -147,7 +170,7 @@ class LanService extends EventEmitter {
       deviceName: this.deviceName,
       tcpPort: this.port,
       addresses: localAddresses(),
-      sessionPin: this.sessionPin,
+      sessionPin: '',
     };
   }
 
@@ -159,7 +182,6 @@ class LanService extends EventEmitter {
       kind: specsLib.kindForPlatform(),
       os: specsLib.platformLabel(),
       port: this.port,
-      sessionPin: this.sessionPin,
       fingerprint: this.store.fingerprint,
       battery: this.battery.percentage,
       charging: this.battery.charging,
@@ -197,7 +219,7 @@ class LanService extends EventEmitter {
   getState() {
     return {
       deviceId: this.store.identity.id,
-      sessionPin: this.sessionPin,
+      sessionPin: '',
       devices: this.listDevices(),
     };
   }
@@ -223,6 +245,7 @@ class LanService extends EventEmitter {
       identity: this.currentIdentity(),
       store: this.store,
       downloadsDir: this.downloadsDir,
+      pairToken: this.pairToken,
       log: (message) => this.log(message),
     });
     this.wireSession(session);
@@ -359,7 +382,11 @@ class LanService extends EventEmitter {
       const socket = net.connect({host: ip, port});
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error(`Tempo esgotado ao conectar em ${ip}:${port}`));
+        reject(
+          new Error(
+            `Tempo esgotado ao conectar em ${ip}:${port}. Verifique se os dois aparelhos estão na mesma rede Wi-Fi e se o firewall libera a porta ${port} (TCP).`
+          )
+        );
       }, 8000);
       if (timer.unref) timer.unref();
       socket.once('connect', () => {
@@ -369,7 +396,11 @@ class LanService extends EventEmitter {
       });
       socket.once('error', (error) => {
         clearTimeout(timer);
-        reject(new Error(`Não foi possível conectar em ${ip}:${port} (${error.message})`));
+        reject(
+          new Error(
+            `Não foi possível conectar em ${ip}:${port} (${error.message}). Confira o Wi-Fi, o IP do outro aparelho e o firewall na porta ${port}/TCP.`
+          )
+        );
       });
     });
   }
@@ -408,8 +439,18 @@ class LanService extends EventEmitter {
    * a conclusão depende da confirmação nos dois aparelhos.
    * `ip`/`port` permitem parear com um destino lido do QR Code, mesmo sem anúncio UDP.
    */
-  async pair({deviceId, ip, port}) {
+  async pair({deviceId, ip, port, pairToken}) {
     if (!deviceId) throw new Error('Dispositivo inválido');
+
+    // Já existe uma solicitação pendente deste dispositivo? Reabre a mesma sessão
+    // (mesmo código) em vez de abrir uma segunda conexão.
+    const pending = this.pendingPairing.get(deviceId);
+    if (pending && !pending.closed && pending.state === 'pending-pair') {
+      const device = this.decorate({...pending.remoteDevice(), paired: false, pin: pending.pairCode});
+      this.emitEvent({type: 'pairing:incoming', device, code: pending.pairCode});
+      this.log(`Solicitação de pareamento de ${device.name} já está aberta — reaproveitando a sessão`);
+      return {ok: true, pending: true};
+    }
 
     if (this.store.getPaired(deviceId)) {
       const session = await this.ensureSession(deviceId);
@@ -450,6 +491,7 @@ class LanService extends EventEmitter {
       downloadsDir: this.downloadsDir,
       mode: 'pair',
       targetId: deviceId,
+      pairToken: typeof pairToken === 'string' ? pairToken : '',
       log: (message) => this.log(message),
     });
     this.wireSession(session);
@@ -498,10 +540,18 @@ class LanService extends EventEmitter {
     if (session) session.rejectPairing('Recusado pelo usuário');
   }
 
-  /** Endereço local usado no QR Code (IP da LAN + porta TCP da sessão). */
+  /**
+   * Endereço local usado no QR Code: IP real da interface Wi-Fi/LAN (nunca
+   * 127.0.0.1 nem bridges virtuais), porta TCP ativa, identidade e pairToken.
+   */
   localEndpoint() {
-    const address = localAddresses()[0] || '';
-    return {ip: address, port: this.port, deviceId: this.store.identity.id, deviceName: this.deviceName};
+    return {
+      ip: preferredLocalAddress(),
+      port: this.port,
+      deviceId: this.store.identity.id,
+      deviceName: this.deviceName,
+      pairToken: this.pairToken,
+    };
   }
 
   unpair({deviceId}) {

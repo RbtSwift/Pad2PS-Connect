@@ -109,6 +109,7 @@ export const en: TranslationDictionary = {
     qrPayloadLabel: 'Offline JSON Payload',
     scanActiveDesc: 'Scanning QR Code for {{name}}...',
     scanIdleDesc: 'Point the camera at the QR Code shown on the other device.',
+    requestBanner: 'Device {name} wants to pair — Code: {code}',
     derivingCode: 'Deriving the secure handshake code…',
     startPairingHint: 'Pick a device on the network and tap Pair to generate the code.',
     qrUnavailable: 'QR Code unavailable: local network or service still starting.',

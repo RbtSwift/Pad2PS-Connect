@@ -12,6 +12,7 @@ export interface ScannedPairPayload {
   port: number;
   deviceId: string;
   deviceName?: string;
+  pairToken?: string;
 }
 
 export interface HostEndpoint {
@@ -19,6 +20,7 @@ export interface HostEndpoint {
   port: number;
   deviceId: string;
   deviceName: string;
+  pairToken?: string;
 }
 
 interface PairingModalProps {
@@ -47,6 +49,7 @@ function parsePairPayload(raw: string): ScannedPairPayload | null {
       port,
       deviceId,
       deviceName: typeof data.deviceName === 'string' ? data.deviceName : undefined,
+      pairToken: typeof data.pairToken === 'string' ? data.pairToken : undefined,
     };
   } catch {
     return null;
@@ -104,8 +107,16 @@ export function PairingModal({
         deviceId: hostEndpoint?.deviceId ?? '',
         deviceName: localHostName,
         deviceType: hostInfo.deviceType,
+        pairToken: hostEndpoint?.pairToken ?? '',
       }),
-    [hostEndpoint?.ip, hostEndpoint?.port, hostEndpoint?.deviceId, localHostName, hostInfo.deviceType]
+    [
+      hostEndpoint?.ip,
+      hostEndpoint?.port,
+      hostEndpoint?.deviceId,
+      hostEndpoint?.pairToken,
+      localHostName,
+      hostInfo.deviceType,
+    ]
   );
 
   const canShowQr = Boolean(hostEndpoint?.ip && hostEndpoint?.port);
@@ -239,12 +250,17 @@ export function PairingModal({
               {t.pairing.verificationCodeLabel}
             </p>
             {activeCode ? (
-              <p
-                className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.22em] tabular-nums neon-text-accent"
-                style={{color: '#FAFAFA'}}
-              >
-                {activeCode}
-              </p>
+              <>
+                <p className="text-xs text-[#D4D4D8]">
+                  {fmt(t.pairing.requestBanner, {name: activeTitle, code: activeCode})}
+                </p>
+                <p
+                  className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.22em] tabular-nums neon-text-accent"
+                  style={{color: '#FAFAFA'}}
+                >
+                  {activeCode}
+                </p>
+              </>
             ) : (
               <div className="flex items-center justify-center gap-2 py-2 text-[#A1A1AA]">
                 <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--accent-color)'}} />

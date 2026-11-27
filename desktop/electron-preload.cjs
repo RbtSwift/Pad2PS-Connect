@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('pad2psConnect', {
   startClipboardSync: invoke('lan:startClipboardSync'),
   writeClipboard: invoke('lan:writeClipboard'),
   openDownloads: invoke('lan:openDownloads'),
+  saveReport: invoke('lan:saveReport'),
   onEvent: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('pad2ps:event', handler);

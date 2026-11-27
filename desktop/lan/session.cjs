@@ -30,7 +30,8 @@ class LanSession extends EventEmitter {
   /**
    * @param {import('net').Socket} socket
    * @param {{role:'initiator'|'responder', identity:object, store:object, downloadsDir:string,
-   *          mode?:'trusted'|'pair', pin?:string, targetId?:string, log?:(m:string)=>void}} options
+   *          mode?:'trusted'|'pair', targetId?:string, pairToken?:string,
+   *          log?:(m:string)=>void}} options
    */
   constructor(socket, options) {
     super();
@@ -41,6 +42,7 @@ class LanSession extends EventEmitter {
     this.downloadsDir = options.downloadsDir;
     this.mode = options.mode === 'pair' ? 'pair' : 'trusted';
     this.targetId = options.targetId || '';
+    this.pairToken = typeof options.pairToken === 'string' ? options.pairToken : '';
     this.log = options.log || (() => {});
 
     this.remote = null;
@@ -106,7 +108,6 @@ class LanSession extends EventEmitter {
       kind: identity.kind,
       os: identity.os,
       port: identity.port,
-      sessionPin: identity.sessionPin,
       fingerprint: identity.fingerprint,
       battery: identity.battery ?? null,
       charging: Boolean(identity.charging),
@@ -220,6 +221,8 @@ class LanSession extends EventEmitter {
           this.destroy(new Error('Conexão com o próprio dispositivo'));
           return;
         }
+        if (frame.mode === 'pair') this.mode = 'pair';
+        if (this.mode === 'pair') this.state = 'requested';
         this.remote = {
           id: String(frame.id),
           name: String(frame.name || 'Dispositivo'),
@@ -240,9 +243,9 @@ class LanSession extends EventEmitter {
         if (this.role !== 'responder' || !this.remote) return;
         const paired = this.store.getPaired(this.remote.id);
         if (!paired) {
-          this.sendPlain({t: 'pair:required', reason: 'Dispositivo não pareado'});
-          this.state = 'pending-pair';
-          this.emit('pairing:request', {device: this.remoteDevice(), pin: '', source: 'auth'});
+          this.sendPlain({t: 'pair:required', reason: 'Dispositivo não pareado'})
+            .catch(() => undefined)
+            .finally(() => this.destroy(new Error('Dispositivo não pareado: solicite o pareamento')));
           return;
         }
         const expected = c.proofFor(paired.pairKey, this.transcript);
@@ -259,6 +262,16 @@ class LanSession extends EventEmitter {
 
       case 'auth:failed': {
         this.destroy(new Error(frame.reason || 'Autenticação recusada pelo par'));
+        break;
+      }
+
+      case 'pair_request': {
+        this.handlePairRequest(frame);
+        break;
+      }
+
+      case 'pair_request_ack': {
+        this.handlePairAck(frame);
         break;
       }
 
@@ -323,7 +336,8 @@ class LanSession extends EventEmitter {
 
   afterHello() {
     if (this.mode === 'pair') {
-      this.beginPairing();
+      // O iniciador pede o pareamento e só deriva o código após `pair_request_ack`.
+      if (this.role === 'initiator') this.requestPairing();
       return;
     }
     if (this.role !== 'initiator') return;
@@ -336,10 +350,42 @@ class LanSession extends EventEmitter {
   }
 
   /**
-   * Inicia o pareamento por código verificado (SAS): os dois lados derivam o
-   * mesmo código de 6 dígitos do transcript ECDH e precisam confirmá-lo.
+   * Iniciador: solicita o pareamento via TCP já conectado e aguarda a
+   * confirmação de recebimento (`pair_request_ack`) antes de gerar qualquer código.
    */
-  beginPairing() {
+  requestPairing() {
+    if (this.role !== 'initiator') return;
+    this.state = 'requested';
+    clearTimeout(this.handshakeTimer);
+    this.sendPlain({t: 'pair_request', token: this.pairToken}).catch((error) =>
+      this.destroy(error)
+    );
+  }
+
+  /**
+   * Respondedor: confirma o recebimento do pedido e só então deriva o código.
+   * O token do QR Code (quando presente e válido) dispensa a confirmação manual.
+   */
+  handlePairRequest(frame) {
+    if (this.role !== 'responder' || !this.remote || this.state !== 'requested') return;
+    const token = String(frame.token || '');
+    const autoAccept =
+      this.pairToken.length > 0 && token.length > 0 && c.safeEqualHex(this.pairToken, token);
+    this.sendPlain({t: 'pair_request_ack', autoAccept}).catch((error) => this.destroy(error));
+    this.enterPairing({autoAccept});
+  }
+
+  /** Iniciador: recebeu o ack da conexão real, agora o código pode ser exibido. */
+  handlePairAck(frame) {
+    if (this.role !== 'initiator' || this.state !== 'requested') return;
+    this.enterPairing({autoAccept: Boolean(frame.autoAccept) && this.pairToken.length > 0});
+  }
+
+  /**
+   * Deriva o código SAS do transcript ECDH da sessão única e abre a confirmação
+   * nos dois aparelhos (mesmo código de 6 dígitos em ambos).
+   */
+  enterPairing({autoAccept = false} = {}) {
     clearTimeout(this.handshakeTimer);
     this.state = 'pending-pair';
     this.pairCode = c.pairingCode(this.transcript);
@@ -353,6 +399,13 @@ class LanSession extends EventEmitter {
       code: this.pairCode,
       source: this.role === 'initiator' ? 'request' : 'incoming',
     });
+    if (autoAccept) {
+      this.pairLocalAccepted = true;
+      this.sendPlain({t: 'pair:accept', mac: c.pairAcceptMac(this.transcript)}).catch((error) =>
+        this.destroy(error)
+      );
+      this.maybeFinishPairing();
+    }
   }
 
   /** Usuário confirma o código exibido; o pareamento só termina com os dois lados. */

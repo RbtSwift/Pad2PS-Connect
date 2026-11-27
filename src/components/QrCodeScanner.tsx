@@ -1,5 +1,6 @@
 import jsQR from 'jsqr';
 import {useEffect, useRef, useState} from 'react';
+import {connectService} from '../services/connectService';
 
 interface QrCodeScannerProps {
   active: boolean;
@@ -8,14 +9,16 @@ interface QrCodeScannerProps {
 }
 
 /**
- * Leitor de QR Code com a câmera do aparelho (getUserMedia + jsQR).
- * No Android o WebView recebe permissão de câmera via MainActivity.
+ * Leitor de QR Code. No Android usa a Activity nativa (CameraX + ZXing) com
+ * permissão de câmera em tempo de execução; no Desktop/web cai para
+ * getUserMedia + jsQR dentro do WebView.
  */
 export function QrCodeScanner({active, onResult, onError}: QrCodeScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const resultRef = useRef(onResult);
   const errorRef = useRef(onError);
   const [error, setError] = useState<string | null>(null);
+  const [nativeMode, setNativeMode] = useState(false);
 
   resultRef.current = onResult;
   errorRef.current = onError;
@@ -36,6 +39,11 @@ export function QrCodeScanner({active, onResult, onError}: QrCodeScannerProps) {
       stream?.getTracks().forEach((track) => track.stop());
       stream = null;
       if (videoRef.current) videoRef.current.srcObject = null;
+    };
+
+    const reportError = (message: string) => {
+      setError(message);
+      errorRef.current?.(message);
     };
 
     const tick = () => {
@@ -60,7 +68,7 @@ export function QrCodeScanner({active, onResult, onError}: QrCodeScannerProps) {
       frame = window.requestAnimationFrame(tick);
     };
 
-    void (async () => {
+    const startWebCamera = async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Câmera não disponível neste ambiente.');
@@ -84,10 +92,39 @@ export function QrCodeScanner({active, onResult, onError}: QrCodeScannerProps) {
           reason instanceof Error && reason.message
             ? reason.message
             : 'Não foi possível acessar a câmera.';
-        setError(message);
-        errorRef.current?.(message);
+        reportError(message);
       }
-    })();
+    };
+
+    const start = async () => {
+      if (!connectService.hasNativeQrScanner()) {
+        await startWebCamera();
+        return;
+      }
+      setNativeMode(true);
+      try {
+        const text = await connectService.scanNativeQr();
+        if (cancelled) return;
+        if (text) {
+          handled = true;
+          resultRef.current(text);
+          return;
+        }
+        reportError('Nenhum QR Code reconhecido. Toque em escanear novamente.');
+      } catch (reason) {
+        if (cancelled) return;
+        const message =
+          reason instanceof Error && reason.message
+            ? reason.message
+            : 'Leitor de QR Code encerrado.';
+        // Cancelar não é erro fatal: só informa na interface.
+        if (!/cancel|fechad|encerrad/i.test(message)) reportError(message);
+      } finally {
+        setNativeMode(false);
+      }
+    };
+
+    void start();
 
     return () => {
       cancelled = true;
@@ -102,8 +139,13 @@ export function QrCodeScanner({active, onResult, onError}: QrCodeScannerProps) {
         playsInline
         muted
         autoPlay
-        className="w-full h-full object-cover"
+        className={`w-full h-full object-cover ${nativeMode ? 'opacity-30' : ''}`}
       />
+      {nativeMode && (
+        <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-xs text-[#D4D4D8] bg-black/60">
+          Abrindo o leitor nativo da câmera…
+        </p>
+      )}
       <div
         className="pointer-events-none absolute inset-6 rounded-xl border-2"
         style={{borderColor: 'rgba(var(--accent-rgb), 0.75)'}}

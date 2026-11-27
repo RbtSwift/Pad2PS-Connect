@@ -6,6 +6,7 @@
  */
 
 const {app, BrowserWindow, ipcMain, clipboard, shell, screen, Notification} = require('electron');
+const fs = require('fs');
 const path = require('path');
 const {LanService} = require('./lan/service.cjs');
 
@@ -32,6 +33,33 @@ function notify(title, body) {
   }
 }
 
+/** Traz a janela para o primeiro plano (modal de pareamento recebido). */
+function focusWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.flashFrame(true);
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.flashFrame(false);
+    }, 6000);
+  } catch {
+    // Ambiente sem foco disponível.
+  }
+}
+
+/** Grava relatórios (.txt/.pdf) recebidos da interface em Downloads/Pad2PS Connect. */
+function saveReport(payload) {
+  const name = String((payload && payload.name) || 'relatorio.txt').replace(/[\\/:*?"<>|]/g, '_');
+  const data = Buffer.from(String((payload && payload.dataBase64) || ''), 'base64');
+  const folder = downloadsFolder();
+  fs.mkdirSync(folder, {recursive: true});
+  const destination = path.join(folder, name);
+  fs.writeFileSync(destination, data);
+  return {ok: true, path: destination};
+}
+
 function createService() {
   service = new LanService({userDataDir: app.getPath('userData'), downloadsDir: downloadsFolder()});
 
@@ -50,9 +78,15 @@ function createService() {
       case 'alarm':
         notify('Pad2PS Connect', `Alarme remoto${event.device ? ` de ${event.device.name}` : ''}`);
         break;
-      case 'pairing:incoming':
-        notify('Pad2PS Connect', `${event.device.name} quer parear com este computador`);
+      case 'pairing:incoming': {
+        const code = event.code || event.device.pin || '';
+        notify(
+          'Solicitação de pareamento',
+          `Dispositivo ${event.device.name} deseja parear — Código: ${code || 'aguardando'}`
+        );
+        focusWindow();
         break;
+      }
       default:
         break;
     }
@@ -96,6 +130,7 @@ const handlers = {
     return {ok: true};
   },
   'lan:openDownloads': () => shell.openPath(downloadsFolder()),
+  'lan:saveReport': (options) => saveReport(options || {}),
 };
 
 function registerIpc() {

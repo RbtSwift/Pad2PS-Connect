@@ -1,6 +1,7 @@
 package com.rbtswift.pad2psconnect;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -142,6 +143,13 @@ public class MainActivity extends BridgeActivity {
         }
         pendingCameraRequest = request;
         requestCameraPermission();
+    }
+
+    /** Resultado do leitor nativo de QR Code devolvido ao plugin. */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        QrScanBridge.handle(requestCode, resultCode, data);
     }
 
     @Override

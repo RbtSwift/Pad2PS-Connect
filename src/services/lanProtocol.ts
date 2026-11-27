@@ -113,10 +113,29 @@ export interface LanBridge {
   stop(): Promise<void>;
   scan(opts?: {timeoutMs?: number}): Promise<BridgeDevice[]>;
   getState(): Promise<{devices: BridgeDevice[]; sessionPin: string; deviceId: string}>;
-  /** Pareia por código verificado (SAS). `ip`/`port` permitem destino vindo do QR Code. */
-  pair(opts: {deviceId: string; ip?: string; port?: number}): Promise<BridgePairResult>;
+  /** Pareia por código verificado (SAS). `ip`/`port`/`pairToken` vêm do QR Code. */
+  pair(opts: {
+    deviceId: string;
+    ip?: string;
+    port?: number;
+    deviceName?: string;
+    pairToken?: string;
+  }): Promise<BridgePairResult>;
   acceptPairing(opts: {deviceId: string}): Promise<BridgePairResult>;
-  localEndpoint?(): Promise<{ip: string; port: number; deviceId: string; deviceName: string}>;
+  localEndpoint?(): Promise<{
+    ip: string;
+    port: number;
+    deviceId: string;
+    deviceName: string;
+    pairToken?: string;
+  }>;
+  /** Leitor nativo de QR Code (Android/CameraX); ausente no Desktop. */
+  scanQrCode?(): Promise<{text: string}>;
+  /** Grava .txt/.pdf em Downloads/Pad2PS-Connect. */
+  saveReport?(opts: {name: string; mimeType: string; dataBase64: string}): Promise<{
+    ok?: boolean;
+    path?: string;
+  }>;
   requestMediaPermissions?(): Promise<void>;
   requestSmsPermissions?(): Promise<void>;
   requestPhonePermissions?(): Promise<void>;

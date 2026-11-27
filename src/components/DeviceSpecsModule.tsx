@@ -22,6 +22,8 @@ import {
 import {useEffect, useMemo, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useI18n} from '../i18n';
+import {connectService} from '../services/connectService';
+import {bytesToBase64, pdfBase64} from '../services/reportExport';
 import type {DeviceSpecs, ToastMessage} from '../types/connect';
 import {Pad2PSConnectIcon} from './Pad2PSConnectLogo';
 
@@ -240,26 +242,56 @@ export function DeviceSpecsModule({
     );
   };
 
-  const handleExportTxt = () => {
+  const specsSlug = (specs: DeviceSpecs) =>
+    specs.deviceName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-|-$/g, '') || 'device';
+
+  const handleExportTxt = async () => {
     if (!activeSpecs) return;
     const content = buildFormattedText(activeSpecs);
-    const slug =
-      activeSpecs.deviceName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/gi, '-')
-        .replace(/^-|-$/g, '') || 'device';
-    const filename = `pad2ps-specs-${slug}.txt`;
+    const filename = `pad2ps-specs-${specsSlug(activeSpecs)}.txt`;
 
-    const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
+    // Android/Desktop: grava direto em Downloads/Pad2PS-Connect (MediaStore).
+    const saved = await connectService.saveReport(
+      filename,
+      'text/plain',
+      bytesToBase64(new TextEncoder().encode(content))
+    );
+    if (!saved) {
+      const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    }
 
+    onNotify(
+      t.toasts.specsTxtExportedTitle,
+      fmt(t.toasts.specsTxtExportedDetail, {filename}),
+      'success'
+    );
+  };
+
+  /** PDF real (sem diálogo de impressão) gravado em Downloads/Pad2PS-Connect. */
+  const handleExportPdf = async () => {
+    if (!activeSpecs) return;
+    const filename = `pad2ps-specs-${specsSlug(activeSpecs)}.pdf`;
+    const saved = await connectService.saveReport(
+      filename,
+      'application/pdf',
+      pdfBase64(buildFormattedText(activeSpecs).split('\n'))
+    );
+    if (!saved) {
+      // Build web puro: mantém a prévia/impressão do navegador.
+      setIsPdfPreviewOpen(true);
+      return;
+    }
     onNotify(
       t.toasts.specsTxtExportedTitle,
       fmt(t.toasts.specsTxtExportedDetail, {filename}),
@@ -489,7 +521,7 @@ export function DeviceSpecsModule({
 
               <button
                 type="button"
-                onClick={() => setIsPdfPreviewOpen(true)}
+                onClick={handleExportPdf}
                 className="h-10 px-3 rounded-xl bg-[#181820] hover:bg-[#22222C] border border-zinc-700/80 text-xs font-medium text-[#FAFAFA] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Printer

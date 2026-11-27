@@ -25,6 +25,23 @@
 
         </activity>
 
+        <!-- Leitor nativo de QR Code (CameraX + ZXing). -->
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:screenOrientation="portrait" />
+
+        <!-- Ações Aceitar/Recusar da notificação de pareamento. -->
+        <receiver
+            android:name=".PairingActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.rbtswift.pad2psconnect.PAIR_ACCEPT" />
+                <action android:name="com.rbtswift.pad2psconnect.PAIR_REJECT" />
+            </intent-filter>
+        </receiver>
+
         <!-- Espelhamento de notificações: o sistema vincula este serviço ao conceder acesso. -->
         <service
             android:name=".Pad2PSNotificationListener"

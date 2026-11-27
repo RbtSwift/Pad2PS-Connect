@@ -4,6 +4,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,6 +22,8 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+
+import androidx.core.app.NotificationCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -68,6 +73,8 @@ public class LanEngine implements LanSession.Host {
     private static final int DISCOVERY_PORT = 1716;
     private static final int DEFAULT_TCP_PORT = 1717;
     private static final long DEVICE_TTL_MS = 12_000L;
+    private static final String PAIRING_CHANNEL = "pad2ps_pairing";
+    private static final int PAIRING_NOTIFICATION_ID = 1716;
 
     private static volatile LanEngine instance;
 
@@ -90,7 +97,8 @@ public class LanEngine implements LanSession.Host {
     private String deviceId;
     private String deviceSecret;
     private String deviceName;
-    private String sessionPin;
+    /** Token secreto do QR Code da sessão (pareamento automático). */
+    private String pairToken = "";
     private boolean clipboardSync;
     private String lastClipboard = "";
     private ClipboardManager clipboardManager;
@@ -139,7 +147,6 @@ public class LanEngine implements LanSession.Host {
             String model = Build.MODEL == null ? "Android" : Build.MODEL;
             deviceName = model.trim();
         }
-        sessionPin = LanCrypto.randomPin();
     }
 
     /* ---------------- start/stop ---------------- */
@@ -154,8 +161,8 @@ public class LanEngine implements LanSession.Host {
             return info();
         }
 
-        sessionPin = LanCrypto.randomPin();
-        prefs.edit().putString("sessionPin", sessionPin).apply();
+        // Nenhum PIN é gerado aqui: o código de 6 dígitos nasce do handshake TCP.
+        pairToken = LanCrypto.randomHex(16);
 
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
@@ -379,7 +386,7 @@ public class LanEngine implements LanSession.Host {
             result.put("deviceId", deviceId);
             result.put("deviceName", deviceName);
             result.put("tcpPort", tcpPort);
-            result.put("sessionPin", sessionPin);
+            result.put("sessionPin", "");
             JSONArray addresses = new JSONArray();
             for (String address : localAddresses()) addresses.put(address);
             result.put("addresses", addresses);
@@ -399,7 +406,6 @@ public class LanEngine implements LanSession.Host {
             object.put("kind", "phone");
             object.put("os", LanSpecs.osLabel());
             object.put("port", tcpPort);
-            object.put("sessionPin", sessionPin);
             object.put("fingerprint", LanCrypto.fingerprint(deviceSecret));
             object.put("battery", battery.opt("percentage"));
             object.put("charging", battery.optBoolean("charging"));
@@ -410,23 +416,61 @@ public class LanEngine implements LanSession.Host {
 
     @Override
     public String sessionPin() {
-        return sessionPin;
+        // Não existe PIN estático: o código é derivado da sessão de pareamento.
+        return "";
+    }
+
+    public String pairToken() {
+        return pairToken;
     }
 
     private List<String> localAddresses() {
         List<String> result = new ArrayList<>();
+        String preferred = preferredLocalAddress();
+        if (!preferred.isEmpty()) result.add(preferred);
         try {
             for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!networkInterface.isUp() || networkInterface.isLoopback()) continue;
                 for (InetAddress address : Collections.list(networkInterface.getInetAddresses())) {
                     if (!address.isLoopbackAddress() && address.getAddress().length == 4) {
-                        result.add(address.getHostAddress());
+                        String ip = address.getHostAddress();
+                        if (!result.contains(ip)) result.add(ip);
                     }
                 }
             }
         } catch (Exception ignored) {
         }
         return result;
+    }
+
+    /** IP real da interface Wi-Fi (wlan0), ignorando bridges virtuais e loopback. */
+    private String preferredLocalAddress() {
+        String wifi = null;
+        String physical = null;
+        String fallback = null;
+        try {
+            for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!networkInterface.isUp() || networkInterface.isLoopback()) continue;
+                String iface = networkInterface.getName().toLowerCase(Locale.US);
+                if (iface.startsWith("rmnet") || iface.startsWith("p2p")
+                        || iface.startsWith("dummy") || iface.startsWith("tun")) continue;
+                for (InetAddress address : Collections.list(networkInterface.getInetAddresses())) {
+                    if (address.isLoopbackAddress() || address.getAddress().length != 4) continue;
+                    String ip = address.getHostAddress();
+                    if (ip.startsWith("169.254.")) continue;
+                    if (fallback == null) fallback = ip;
+                    if (iface.startsWith("wlan") || iface.startsWith("ap")) {
+                        if (wifi == null) wifi = ip;
+                    } else if (physical == null) {
+                        physical = ip;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (wifi != null) return wifi;
+        if (physical != null) return physical;
+        return fallback == null ? "" : fallback;
     }
 
     /* ---------------- discovery ---------------- */
@@ -506,7 +550,8 @@ public class LanEngine implements LanSession.Host {
                 device.put("ip", packet.getAddress().getHostAddress());
                 device.put("port", message.optInt("port"));
                 device.put("fingerprint", message.optString("fingerprint"));
-                device.put("pin", message.optString("sessionPin"));
+                // Nenhum PIN é anunciado: o código só existe na sessão TCP.
+                device.put("pin", "");
                 device.put("battery", message.opt("battery"));
                 device.put("charging", message.optBoolean("charging"));
                 device.put("online", true);
@@ -563,7 +608,7 @@ public class LanEngine implements LanSession.Host {
             try {
                 Socket socket = serverSocket.accept();
                 socket.setSoTimeout(0);
-                LanSession session = new LanSession(socket, "responder", this, false);
+                LanSession session = new LanSession(socket, "responder", this, false, pairToken);
                 inbound.add(session);
                 session.start();
             } catch (Exception error) {
@@ -608,9 +653,79 @@ public class LanEngine implements LanSession.Host {
         } catch (Exception ignored) {
         }
         emit(event);
+        notifyPairingRequest(device, code);
         emit(LanSession.event("log", "message",
-                "Código de verificação " + code + " gerado com "
-                        + device.optString("name") + " — confirme nos dois aparelhos"));
+                "Solicitação de pareamento de " + device.optString("name")
+                        + " — código " + code + " — confirme nos dois aparelhos"));
+    }
+
+    /** Notificação de sistema com Aceitar/Recusar para o modal em primeiro plano. */
+    private void notifyPairingRequest(JSONObject device, String code) {
+        try {
+            String name = device.optString("name", "Dispositivo");
+            String remoteId = device.optString("id");
+            NotificationManager manager =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(PAIRING_CHANNEL,
+                        "Solicitações de pareamento", NotificationManager.IMPORTANCE_HIGH);
+                channel.setDescription("Avisos de pareamento do Pad2PS Connect");
+                manager.createNotificationChannel(channel);
+            }
+
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+
+            Intent open = new Intent(context, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent content = PendingIntent.getActivity(context, 1716, open, flags);
+
+            Intent accept = new Intent(context, PairingActionReceiver.class)
+                    .setAction(PairingActionReceiver.ACTION_ACCEPT)
+                    .putExtra(PairingActionReceiver.EXTRA_DEVICE_ID, remoteId);
+            Intent reject = new Intent(context, PairingActionReceiver.class)
+                    .setAction(PairingActionReceiver.ACTION_REJECT)
+                    .putExtra(PairingActionReceiver.EXTRA_DEVICE_ID, remoteId);
+
+            String text = "Dispositivo " + name + " deseja parear — Código: " + code;
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, PAIRING_CHANNEL)
+                    .setSmallIcon(context.getApplicationInfo().icon)
+                    .setContentTitle("Solicitação de pareamento")
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setVibrate(new long[]{0, 300, 150, 300})
+                    .setAutoCancel(true)
+                    .setContentIntent(content)
+                    .addAction(0, "Aceitar",
+                            PendingIntent.getBroadcast(context, 1717, accept, flags))
+                    .addAction(0, "Recusar",
+                            PendingIntent.getBroadcast(context, 1718, reject, flags));
+            manager.notify(PAIRING_NOTIFICATION_ID, builder.build());
+        } catch (Exception ignored) {
+            // Notificação é complementar ao modal em primeiro plano.
+        }
+    }
+
+    /** Ação dos botões Aceitar/Recusar da notificação de pareamento. */
+    static void handlePairingNotification(String action, String remoteId) {
+        LanEngine engine = instance;
+        if (engine == null || remoteId == null || remoteId.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                if (PairingActionReceiver.ACTION_ACCEPT.equals(action)) {
+                    engine.acceptPairing(remoteId);
+                } else {
+                    engine.rejectPairing(remoteId);
+                }
+            } catch (Exception ignored) {
+            }
+        }, "pad2ps-pair-action").start();
     }
 
     @Override
@@ -686,8 +801,8 @@ public class LanEngine implements LanSession.Host {
      * Abre a sessão de pareamento por código SAS. `ip`/`port` permitem parear com
      * o destino lido do QR Code, mesmo sem anúncio UDP na rede.
      */
-    public JSONObject pair(String remoteId, String ip, int port, String deviceName, long timeoutMs)
-            throws Exception {
+    public JSONObject pair(String remoteId, String ip, int port, String deviceName,
+            String token, long timeoutMs) throws Exception {
         JSONObject peer = roster.get(remoteId);
         if (peer == null && ip != null && !ip.isEmpty() && port > 0) {
             peer = new JSONObject();
@@ -709,7 +824,7 @@ public class LanEngine implements LanSession.Host {
         }
 
         LanSession session = new LanSession(
-                connect(peer.optString("ip"), peer.optInt("port")), "initiator", this, true);
+                connect(peer.optString("ip"), peer.optInt("port")), "initiator", this, true, token);
         session.start();
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
@@ -755,18 +870,65 @@ public class LanEngine implements LanSession.Host {
         if (session != null) session.rejectPairing("Recusado pelo usuário");
     }
 
-    /** Endereço local (IP + porta TCP) usado no QR Code de pareamento. */
+    /** IP real do Wi-Fi + porta TCP ativa + identidade + pairToken para o QR Code. */
     public JSONObject localEndpoint() {
         JSONObject endpoint = new JSONObject();
-        List<String> addresses = localAddresses();
         try {
-            endpoint.put("ip", addresses.isEmpty() ? "" : addresses.get(0));
+            endpoint.put("ip", preferredLocalAddress());
             endpoint.put("port", tcpPort);
             endpoint.put("deviceId", deviceId);
             endpoint.put("deviceName", deviceName);
+            endpoint.put("pairToken", pairToken);
         } catch (Exception ignored) {
         }
         return endpoint;
+    }
+
+    /** Grava .txt/.pdf em Downloads/Pad2PS-Connect via MediaStore (Android 10+). */
+    public JSONObject saveReport(String requestedName, String mime, String dataBase64)
+            throws IOException {
+        String name = sanitize(requestedName);
+        byte[] data = android.util.Base64.decode(
+                dataBase64 == null ? "" : dataBase64, android.util.Base64.NO_WRAP);
+        String mimeType = mime == null || mime.isEmpty() ? mimeType(name) : mime;
+        String display;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentResolver resolver = context.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/Pad2PS-Connect");
+            Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IOException("Não foi possível criar o arquivo em Downloads");
+            OutputStream stream = resolver.openOutputStream(uri);
+            if (stream == null) throw new IOException("Falha ao abrir o destino em Downloads");
+            try (OutputStream output = stream) {
+                output.write(data);
+            }
+            display = "Download/Pad2PS-Connect/" + name;
+        } else {
+            File directory = new File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "Pad2PS-Connect");
+            //noinspection ResultOfMethodCallIgnored
+            directory.mkdirs();
+            File destination = uniqueFile(directory, name);
+            try (FileOutputStream output = new FileOutputStream(destination)) {
+                output.write(data);
+            }
+            display = destination.getAbsolutePath();
+        }
+
+        emit(LanSession.event("log", "message", "Relatório gravado em " + display));
+        JSONObject result = new JSONObject();
+        try {
+            result.put("ok", true);
+            result.put("path", display);
+        } catch (Exception ignored) {
+        }
+        return result;
     }
 
     public JSONObject unpair(String remoteId) {
@@ -806,7 +968,7 @@ public class LanEngine implements LanSession.Host {
             throw new IOException("Dispositivo não pareado. Faça o pareamento por PIN.");
         }
         LanSession session = new LanSession(connect(peer.optString("ip"), peer.optInt("port")),
-                "initiator", this, false);
+                "initiator", this, false, "");
         session.start();
         long deadline = System.currentTimeMillis() + 12_000;
         while (System.currentTimeMillis() < deadline) {

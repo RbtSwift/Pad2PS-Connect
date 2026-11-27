@@ -107,6 +107,7 @@ export const pt = {
     qrPayloadLabel: 'Payload JSON offline',
     scanActiveDesc: 'Lendo QR Code para {{name}}...',
     scanIdleDesc: 'Aponte a câmera para o QR Code exibido no outro aparelho.',
+    requestBanner: 'Dispositivo {name} deseja parear — Código: {code}',
     derivingCode: 'Derivando o código seguro do handshake…',
     startPairingHint: 'Selecione um dispositivo na rede e toque em Parear para gerar o código.',
     qrUnavailable: 'QR Code indisponível: rede local ou serviço ainda iniciando.',

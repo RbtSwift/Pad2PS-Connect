@@ -705,13 +705,48 @@ class ConnectService {
     deviceId: string;
     ip?: string;
     port?: number;
+    deviceName?: string;
+    pairToken?: string;
   }): Promise<void> {
     if (!this.started || !this.bridge) {
       this.addLog('Pareamento indisponível: bridge nativo ausente.');
       throw new Error('Bridge nativo indisponível para pareamento');
     }
-    await this.bridge.pair({deviceId: target.deviceId, ip: target.ip, port: target.port});
-    this.addLog(`Pareamento iniciado com ${target.deviceId} — confirme o código exibido nos dois aparelhos`);
+    await this.bridge.pair({
+      deviceId: target.deviceId,
+      ip: target.ip,
+      port: target.port,
+      deviceName: target.deviceName,
+      pairToken: target.pairToken,
+    });
+    this.addLog(
+      `Conexão TCP estabelecida com ${target.deviceId} — código de verificação derivado da sessão`
+    );
+  }
+
+  /** O bridge atual oferece leitor nativo de QR (CameraX no Android)? */
+  hasNativeQrScanner(): boolean {
+    return Boolean(this.bridge && this.started && typeof this.bridge.scanQrCode === 'function');
+  }
+
+  /** Leitor nativo de QR (Android). `null` quando o bridge não oferece scanner nativo. */
+  async scanNativeQr(): Promise<string | null> {
+    if (!this.bridge || !this.started || typeof this.bridge.scanQrCode !== 'function') return null;
+    const result = await this.bridge.scanQrCode();
+    return result && typeof result.text === 'string' ? result.text : null;
+  }
+
+  /** Grava .txt/.pdf direto em Downloads/Pad2PS-Connect (MediaStore no Android). */
+  async saveReport(name: string, mimeType: string, dataBase64: string): Promise<boolean> {
+    if (!this.bridge || !this.started || typeof this.bridge.saveReport !== 'function') return false;
+    try {
+      const result = await this.bridge.saveReport({name, mimeType, dataBase64});
+      if (result?.path) this.addLog(`Relatório gravado em ${result.path}`);
+      return result?.ok !== false;
+    } catch (error) {
+      this.addLog(`Falha ao gravar relatório: ${(error as Error).message}`);
+      return false;
+    }
   }
 
   /** Pede ao Android as permissões de mídia/SMS/telefone/localização quando aplicável. */
@@ -767,12 +802,18 @@ class ConnectService {
   }
 
   /** Endereço local (IP + porta TCP) para o QR Code de pareamento. */
-  async getLocalEndpoint(): Promise<{ip: string; port: number; deviceId: string; deviceName: string} | null> {
+  async getLocalEndpoint(): Promise<{
+    ip: string;
+    port: number;
+    deviceId: string;
+    deviceName: string;
+    pairToken: string;
+  } | null> {
     if (!this.started || !this.bridge || typeof this.bridge.localEndpoint !== 'function') return null;
     try {
       const endpoint = await this.bridge.localEndpoint();
       if (!endpoint || !endpoint.ip || !endpoint.port) return null;
-      return endpoint;
+      return {...endpoint, pairToken: endpoint.pairToken ?? ''};
     } catch {
       return null;
     }

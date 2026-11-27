@@ -28,7 +28,7 @@ function broadcastAddresses() {
 
 class LanDiscovery extends EventEmitter {
   /**
-   * @param {{identity:() => object, tcpPort:() => number, sessionPin:() => string,
+   * @param {{identity:() => object, tcpPort:() => number,
    *          log?: (message: string) => void}} options
    */
   constructor(options) {
@@ -103,7 +103,6 @@ class LanDiscovery extends EventEmitter {
       os: identity.os,
       fingerprint: identity.fingerprint,
       port: this.options.tcpPort(),
-      sessionPin: this.options.sessionPin(),
       battery: identity.battery ?? null,
       charging: Boolean(identity.charging),
       ts: Date.now(),
@@ -159,7 +158,8 @@ class LanDiscovery extends EventEmitter {
       ip: String(rinfo.address || '').replace(/^::ffff:/, ''),
       port: Number(message.port) || 0,
       fingerprint: String(message.fingerprint || ''),
-      pin: String(message.sessionPin || ''),
+      // Nenhum PIN é anunciado: o código de 6 dígitos só existe na sessão TCP.
+      pin: '',
       battery: typeof message.battery === 'number' ? message.battery : null,
       charging: Boolean(message.charging),
       online: true,

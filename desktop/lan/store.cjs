@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const {randomHex, randomPin, fingerprintFromSecret} = require('./crypto.cjs');
+const {randomHex, fingerprintFromSecret} = require('./crypto.cjs');
 
 const FILE_NAME = 'lan-identity.json';
 
@@ -91,22 +91,6 @@ class LanStore {
   setSettings(partial) {
     this.state.settings = {...this.state.settings, ...partial};
     this.persist();
-  }
-
-  /** Novo PIN efêmero de 6 dígitos por sessão do app. */
-  newSessionPin() {
-    this.state.sessionPin = randomPin();
-    this.state.sessions += 1;
-    this.persist();
-    return this.state.sessionPin;
-  }
-
-  get sessionPin() {
-    if (!this.state.sessionPin) {
-      this.state.sessionPin = randomPin();
-      this.persist();
-    }
-    return this.state.sessionPin;
   }
 
   listPaired() {

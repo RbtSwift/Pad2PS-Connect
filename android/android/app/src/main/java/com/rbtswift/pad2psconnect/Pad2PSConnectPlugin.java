@@ -1,5 +1,7 @@
 package com.rbtswift.pad2psconnect;
 
+import android.content.Intent;
+
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -106,13 +108,36 @@ public class Pad2PSConnectPlugin extends Plugin {
             String ip = c.getString("ip");
             Integer port = c.getInt("port", 0);
             String name = c.getString("deviceName");
-            c.resolve(toJSObject(engine.pair(deviceId, ip, port == null ? 0 : port, name, 15_000)));
+            String token = c.getString("pairToken", "");
+            c.resolve(toJSObject(engine.pair(deviceId, ip, port == null ? 0 : port, name,
+                    token == null ? "" : token, 15_000)));
         });
     }
 
     @PluginMethod
     public void localEndpoint(PluginCall call) {
         runAsync(call, c -> c.resolve(toJSObject(engine.localEndpoint())));
+    }
+
+    /** Leitor nativo de QR Code (CameraX + ZXing) com CAMERA em tempo de execução. */
+    @PluginMethod
+    public void scanQrCode(PluginCall call) {
+        if (getActivity() == null) {
+            call.reject("Atividade indisponível para abrir a câmera");
+            return;
+        }
+        QrScanBridge.register(call);
+        Intent intent = new Intent(getContext(), QrScannerActivity.class);
+        getActivity().startActivityForResult(intent, QrScanBridge.REQUEST_CODE);
+    }
+
+    /** Grava relatórios .txt/.pdf em Downloads/Pad2PS-Connect (MediaStore). */
+    @PluginMethod
+    public void saveReport(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.saveReport(
+                c.getString("name", "relatorio.txt"),
+                c.getString("mimeType", "text/plain"),
+                c.getString("dataBase64", "")))));
     }
 
     /* ---------------- permissões e serviços do sistema ---------------- */

@@ -475,7 +475,13 @@ export default function App() {
       `QR Code lido: ${scanned.name} em ${payload.ip}:${payload.port} — iniciando pareamento`
     );
     void connectService
-      .startPairing({deviceId: payload.deviceId, ip: payload.ip, port: payload.port})
+      .startPairing({
+        deviceId: payload.deviceId,
+        ip: payload.ip,
+        port: payload.port,
+        deviceName: payload.deviceName,
+        pairToken: payload.pairToken,
+      })
       .catch((error: Error) => {
         connectService.addLog(`Falha no pareamento por QR Code: ${error.message}`);
         setPairingTarget(null);
