@@ -1,39 +1,77 @@
-import {Camera, CheckCircle2, KeyRound, QrCode, ShieldCheck, X} from 'lucide-react';
+import {Camera, CheckCircle2, KeyRound, Loader2, QrCode, ShieldCheck, X} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useI18n} from '../i18n';
 import type {Device, HostMachineInfo} from '../types/connect';
+import {QrCodeScanner} from './QrCodeScanner';
 
 export type PairingModalMode = 'code' | 'qr' | 'scan';
+
+export interface ScannedPairPayload {
+  ip: string;
+  port: number;
+  deviceId: string;
+  deviceName?: string;
+}
+
+export interface HostEndpoint {
+  ip: string;
+  port: number;
+  deviceId: string;
+  deviceName: string;
+}
 
 interface PairingModalProps {
   isOpen: boolean;
   device: Device | null;
   hostInfo: HostMachineInfo;
-  sessionCode: string;
+  hostEndpoint: HostEndpoint | null;
   initialMode?: PairingModalMode;
   canScanQr?: boolean;
   onAccept: (device: Device) => void;
   onReject: (device: Device) => void;
+  onScanned: (payload: ScannedPairPayload) => void;
   onClose: () => void;
+}
+
+function parsePairPayload(raw: string): ScannedPairPayload | null {
+  try {
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    if (!data || data.app !== 'Pad2PS-Connect') return null;
+    const ip = typeof data.ip === 'string' ? data.ip : '';
+    const port = Number(data.port);
+    const deviceId = typeof data.deviceId === 'string' ? data.deviceId : '';
+    if (!ip || !deviceId || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    return {
+      ip,
+      port,
+      deviceId,
+      deviceName: typeof data.deviceName === 'string' ? data.deviceName : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function PairingModal({
   isOpen,
   device,
   hostInfo,
-  sessionCode,
+  hostEndpoint,
   initialMode = 'code',
   canScanQr = false,
   onAccept,
   onReject,
+  onScanned,
   onClose,
 }: PairingModalProps) {
   const {t, fmt} = useI18n();
   const [mode, setMode] = useState<PairingModalMode>(initialMode);
+  const [scanError, setScanError] = useState<string | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
+    setScanError(null);
   }, [isOpen, device, initialMode]);
 
   useEffect(() => {
@@ -47,22 +85,43 @@ export function PairingModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const activeCode = device?.pairingCode ?? sessionCode;
+  const activeCode = device?.pairingCode?.trim() ?? '';
+  const awaitingCode = Boolean(device) && activeCode.length === 0;
   const localHostName = hostInfo.customName || t.brand.hostDefaultName;
   const localPlatformName = t.brand.platforms[hostInfo.platformKey];
   const activeTitle = device?.name ?? localHostName;
   const activeSubtitle =
-    device?.os ?? fmt(t.pairing.localSessionSubtitle, {platform: localPlatformName});
+    device?.os || fmt(t.pairing.localSessionSubtitle, {platform: localPlatformName});
   const activeIp = device?.ip ?? t.brand.waitingNetwork;
 
-  const qrPayloadJson = useMemo(() => {
-    return JSON.stringify({
-      app: 'Pad2PS-Connect',
-      deviceName: device?.name ?? localHostName,
-      deviceType: device?.deviceType ?? hostInfo.deviceType,
-      pin: activeCode.replace(/\s+/g, ''),
-    });
-  }, [device?.name, device?.deviceType, localHostName, hostInfo.deviceType, activeCode]);
+  const qrPayloadJson = useMemo(
+    () =>
+      JSON.stringify({
+        app: 'Pad2PS-Connect',
+        v: 1,
+        ip: hostEndpoint?.ip ?? '',
+        port: hostEndpoint?.port ?? 0,
+        deviceId: hostEndpoint?.deviceId ?? '',
+        deviceName: localHostName,
+        deviceType: hostInfo.deviceType,
+      }),
+    [hostEndpoint?.ip, hostEndpoint?.port, hostEndpoint?.deviceId, localHostName, hostInfo.deviceType]
+  );
+
+  const canShowQr = Boolean(hostEndpoint?.ip && hostEndpoint?.port);
+
+  const handleScanResult = useCallback(
+    (raw: string) => {
+      const payload = parsePairPayload(raw);
+      if (!payload) {
+        setScanError(t.pairing.invalidQr);
+        return;
+      }
+      setScanError(null);
+      onScanned(payload);
+    },
+    [onScanned, t.pairing.invalidQr]
+  );
 
   if (!isOpen) {
     return null;
@@ -179,16 +238,27 @@ export function PairingModal({
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
               {t.pairing.verificationCodeLabel}
             </p>
-            <p
-              className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.22em] tabular-nums neon-text-accent"
-              style={{color: '#FAFAFA'}}
-            >
-              {activeCode}
-            </p>
+            {activeCode ? (
+              <p
+                className="font-mono font-bold text-3xl sm:text-4xl tracking-[0.22em] tabular-nums neon-text-accent"
+                style={{color: '#FAFAFA'}}
+              >
+                {activeCode}
+              </p>
+            ) : (
+              <div className="flex items-center justify-center gap-2 py-2 text-[#A1A1AA]">
+                <Loader2 className="w-4 h-4 animate-spin" style={{color: 'var(--accent-color)'}} />
+                <span className="text-xs">
+                  {awaitingCode ? t.pairing.derivingCode : t.pairing.startPairingHint}
+                </span>
+              </div>
+            )}
             <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-center gap-2 text-[11px] text-[#A1A1AA]">
               <KeyRound className="w-3.5 h-3.5 shrink-0" style={{color: 'var(--accent-color)'}} />
               <span className="font-mono truncate">
-                {device ? `SHA-256: ${device.fingerprint}` : t.pairing.awaitingPeerHint}
+                {device?.fingerprint
+                  ? `SHA-256: ${device.fingerprint}`
+                  : t.pairing.awaitingPeerHint}
               </span>
             </div>
           </div>
@@ -196,55 +266,55 @@ export function PairingModal({
 
         {mode === 'qr' && (
           <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800 p-4 flex flex-col items-center gap-3">
-            <div
-              className="p-3 rounded-xl bg-white shadow-inner"
-              role="img"
-              aria-label={t.pairing.qrAriaLabel}
-            >
-              <QRCodeSVG
-                value={qrPayloadJson}
-                size={168}
-                bgColor="#FFFFFF"
-                fgColor="#09090B"
-                level="M"
-                includeMargin={false}
-              />
-            </div>
+            {canShowQr ? (
+              <div
+                className="p-3 rounded-xl bg-white shadow-inner"
+                role="img"
+                aria-label={t.pairing.qrAriaLabel}
+              >
+                <QRCodeSVG
+                  value={qrPayloadJson}
+                  size={168}
+                  bgColor="#FFFFFF"
+                  fgColor="#09090B"
+                  level="M"
+                  includeMargin={false}
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-[#A1A1AA] text-center py-6">
+                {t.pairing.qrUnavailable}
+              </p>
+            )}
             <div className="text-center space-y-1 w-full">
               <p className="text-xs font-medium text-[#FAFAFA]">{t.pairing.qrHint}</p>
-              <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums">
-                {t.pairing.sessionCodeLabel} {activeCode}
-              </p>
-              <p className="text-[10px] font-mono text-[#71717A] truncate bg-[#121216] border border-zinc-800/80 rounded-lg px-2.5 py-1">
-                {qrPayloadJson}
-              </p>
+              {activeCode && (
+                <p className="text-[11px] font-mono text-[#A1A1AA] tabular-nums">
+                  {t.pairing.sessionCodeLabel} {activeCode}
+                </p>
+              )}
+              {canShowQr && (
+                <p className="text-[10px] font-mono text-[#71717A] truncate bg-[#121216] border border-zinc-800/80 rounded-lg px-2.5 py-1">
+                  {qrPayloadJson}
+                </p>
+              )}
             </div>
           </div>
         )}
 
         {mode === 'scan' && (
-          <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800 p-4 flex flex-col items-center gap-3">
-            <div
-              className="relative w-44 h-44 rounded-2xl bg-[#121218] border-2 overflow-hidden flex items-center justify-center"
-              style={{
-                borderColor: 'rgba(var(--accent-rgb), 0.65)',
-              }}
-            >
-              <QrCode className="w-16 h-16 text-zinc-600" />
-              <div
-                className="absolute left-2 right-2 h-0.5 animate-pulse"
-                style={{
-                  top: '48%',
-                  backgroundColor: 'var(--accent-color)',
-                  boxShadow: '0 0 14px 3px rgba(var(--accent-rgb), 0.9)',
-                }}
-              />
-            </div>
+          <div className="rounded-xl bg-[#0B0B0F] border border-zinc-800 p-4 space-y-3">
+            <QrCodeScanner
+              active={isOpen && mode === 'scan'}
+              onResult={handleScanResult}
+              onError={(message) => setScanError(message)}
+            />
             <p className="text-xs text-[#A1A1AA] text-center">
               {device
                 ? fmt(t.pairing.scanActiveDesc, {name: device.name})
                 : t.pairing.scanIdleDesc}
             </p>
+            {scanError && <p className="text-[11px] text-red-300 text-center">{scanError}</p>}
           </div>
         )}
 
@@ -259,8 +329,9 @@ export function PairingModal({
             </button>
             <button
               type="button"
+              disabled={!activeCode}
               onClick={() => onAccept(device)}
-              className="h-11 rounded-xl text-sm font-semibold text-white inline-flex items-center justify-center gap-2 transition-all cursor-pointer neon-glow-accent"
+              className="h-11 rounded-xl text-sm font-semibold text-white inline-flex items-center justify-center gap-2 transition-all cursor-pointer neon-glow-accent disabled:opacity-50 disabled:cursor-not-allowed"
               style={{backgroundColor: 'var(--accent-color)'}}
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />

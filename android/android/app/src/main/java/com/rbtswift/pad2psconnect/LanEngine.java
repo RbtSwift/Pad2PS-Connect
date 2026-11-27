@@ -9,7 +9,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.provider.Settings;
+import android.telephony.PhoneStateListener;
+import android.telephony.TelephonyManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
@@ -65,6 +69,8 @@ public class LanEngine implements LanSession.Host {
     private static final int DEFAULT_TCP_PORT = 1717;
     private static final long DEVICE_TTL_MS = 12_000L;
 
+    private static volatile LanEngine instance;
+
     private final Context context;
     private final Listener listener;
     private final SharedPreferences prefs;
@@ -72,6 +78,7 @@ public class LanEngine implements LanSession.Host {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Map<String, JSONObject> roster = new ConcurrentHashMap<>();
     private final Map<String, LanSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, LanSession> pendingPairs = new ConcurrentHashMap<>();
     private final List<LanSession> inbound = Collections.synchronizedList(new ArrayList<>());
 
     private DatagramSocket udpSocket;
@@ -88,6 +95,9 @@ public class LanEngine implements LanSession.Host {
     private String lastClipboard = "";
     private ClipboardManager clipboardManager;
     private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
+
+    private PhoneStateListener phoneListener;
+    private String lastCallState = "";
 
     private volatile CountDownLatch specsLatch;
     private volatile JSONObject specsResult;
@@ -110,6 +120,7 @@ public class LanEngine implements LanSession.Host {
     public LanEngine(Context context, Listener listener) {
         this.context = context.getApplicationContext();
         this.listener = listener;
+        instance = this;
         this.prefs = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.alarm = new AlarmPlayer(this.context);
         loadIdentity();
@@ -176,8 +187,9 @@ public class LanEngine implements LanSession.Host {
         scheduler.scheduleAtFixedRate(this::sweep, 1, 1, TimeUnit.SECONDS);
 
         registerClipboardListener();
+        registerPhoneListener();
         emit(LanSession.event("log", "message",
-                "Serviço local iniciado — UDP " + DISCOVERY_PORT + ", TCP " + tcpPort + ", PIN " + sessionPin));
+                "Serviço local iniciado — UDP " + DISCOVERY_PORT + ", TCP " + tcpPort));
         return info();
     }
 
@@ -218,6 +230,132 @@ public class LanEngine implements LanSession.Host {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /* ---------------- eventos do sistema (notificações, SMS, chamadas) ---------------- */
+
+    /** Repassa um evento capturado por serviço/receiver para os aparelhos pareados. */
+    public static void forwardSystemEvent(JSONObject payload) {
+        LanEngine engine = instance;
+        if (engine != null) engine.broadcastSystemEvent(payload);
+    }
+
+    private void broadcastSystemEvent(JSONObject payload) {
+        if (payload == null) return;
+        String type = payload.optString("t");
+        if (type.isEmpty()) return;
+        for (LanSession session : sessions.values()) {
+            if (!session.isReady()) continue;
+            try {
+                session.send(new JSONObject(payload.toString()));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void registerPhoneListener() {
+        if (phoneListener != null) return;
+        if (context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)
+                != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            TelephonyManager telephony =
+                    (TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+            if (telephony == null) return;
+            phoneListener = new PhoneStateListener() {
+                @Override
+                public void onCallStateChanged(int state, String phoneNumber) {
+                    String label = state == TelephonyManager.CALL_STATE_RINGING ? "ringing"
+                            : state == TelephonyManager.CALL_STATE_OFFHOOK ? "active" : "idle";
+                    if (label.equals(lastCallState)) return;
+                    lastCallState = label;
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("t", "call");
+                        payload.put("state", label);
+                        payload.put("number", phoneNumber == null ? "" : phoneNumber);
+                    } catch (Exception ignored) {
+                    }
+                    broadcastSystemEvent(payload);
+                    JSONObject event = LanSession.event("call", "state", label);
+                    try {
+                        event.put("number", phoneNumber == null ? "" : phoneNumber);
+                    } catch (Exception ignored) {
+                    }
+                    emit(event);
+                }
+            };
+            telephony.listen(phoneListener, PhoneStateListener.LISTEN_CALL_STATE);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /* ---------------- SSID e acesso a arquivos ---------------- */
+
+    /** Nome da rede Wi-Fi atual (exige permissão de localização nas versões novas). */
+    public String currentSsid() {
+        try {
+            WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+            if (wifi == null) return "";
+            WifiInfo info = wifi.getConnectionInfo();
+            if (info == null) return "";
+            String ssid = info.getSSID();
+            if (ssid == null) return "";
+            if (ssid.startsWith("\"") && ssid.endsWith("\"") && ssid.length() > 1) {
+                ssid = ssid.substring(1, ssid.length() - 1);
+            }
+            return "<unknown ssid>".equals(ssid) ? "" : ssid;
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    /** O usuário concedeu acesso às notificações nas Configurações do Android? */
+    public boolean hasNotificationAccess() {
+        try {
+            String enabled = Settings.Secure.getString(
+                    context.getContentResolver(), "enabled_notification_listeners");
+            return enabled != null && enabled.contains(context.getPackageName());
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    public void openNotificationSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception error) {
+            emit(LanSession.event("log", "message",
+                    "Não foi possível abrir as configurações de notificações: " + error.getMessage()));
+        }
+    }
+
+    /** Acesso total a arquivos (Android 11+), usado pela navegação remota. */
+    public boolean hasAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true;
+        try {
+            return Environment.isExternalStorageManager();
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    public void openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            intent.setData(Uri.parse("package:" + context.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception error) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(intent);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void acquireMulticastLock() {
@@ -425,7 +563,7 @@ public class LanEngine implements LanSession.Host {
             try {
                 Socket socket = serverSocket.accept();
                 socket.setSoTimeout(0);
-                LanSession session = new LanSession(socket, "responder", this, false, "");
+                LanSession session = new LanSession(socket, "responder", this, false);
                 inbound.add(session);
                 session.start();
             } catch (Exception error) {
@@ -438,6 +576,7 @@ public class LanEngine implements LanSession.Host {
 
     @Override
     public void onSessionReady(LanSession session) {
+        pendingPairs.remove(session.remoteId(), session);
         sessions.put(session.remoteId(), session);
         JSONObject device = session.remoteDevice();
         emit(LanSession.event("device", "device", device));
@@ -447,8 +586,31 @@ public class LanEngine implements LanSession.Host {
 
     @Override
     public void onSessionClosed(LanSession session) {
+        pendingPairs.remove(session.remoteId(), session);
         sessions.remove(session.remoteId(), session);
         inbound.remove(session);
+    }
+
+    @Override
+    public void onPairingPending(LanSession session, String code) {
+        String remoteId = session.remoteId();
+        if (remoteId == null || remoteId.isEmpty()) return;
+        pendingPairs.put(remoteId, session);
+        JSONObject device = session.remoteDevice();
+        try {
+            device.put("paired", false);
+            device.put("pin", code);
+        } catch (Exception ignored) {
+        }
+        JSONObject event = LanSession.event("pairing:incoming", "device", device);
+        try {
+            event.put("code", code);
+        } catch (Exception ignored) {
+        }
+        emit(event);
+        emit(LanSession.event("log", "message",
+                "Código de verificação " + code + " gerado com "
+                        + device.optString("name") + " — confirme nos dois aparelhos"));
     }
 
     @Override
@@ -510,6 +672,8 @@ public class LanEngine implements LanSession.Host {
     }
 
     private LanSession findPending(String remoteId) {
+        LanSession pending = pendingPairs.get(remoteId);
+        if (pending != null && pending.hasPendingPair()) return pending;
         synchronized (inbound) {
             for (LanSession session : inbound) {
                 if (session.hasPendingPair() && session.remoteId().equals(remoteId)) return session;
@@ -518,41 +682,91 @@ public class LanEngine implements LanSession.Host {
         return null;
     }
 
-    public JSONObject pair(String remoteId, String pin, long timeoutMs) throws Exception {
+    /**
+     * Abre a sessão de pareamento por código SAS. `ip`/`port` permitem parear com
+     * o destino lido do QR Code, mesmo sem anúncio UDP na rede.
+     */
+    public JSONObject pair(String remoteId, String ip, int port, String deviceName, long timeoutMs)
+            throws Exception {
         JSONObject peer = roster.get(remoteId);
+        if (peer == null && ip != null && !ip.isEmpty() && port > 0) {
+            peer = new JSONObject();
+            peer.put("id", remoteId);
+            peer.put("name", deviceName == null || deviceName.isEmpty() ? remoteId : deviceName);
+            peer.put("deviceType", "pc");
+            peer.put("kind", "desktop");
+            peer.put("os", "");
+            peer.put("ip", ip);
+            peer.put("port", port);
+            peer.put("paired", false);
+            peer.put("online", true);
+            roster.put(remoteId, peer);
+        }
         if (peer == null) throw new IOException("Dispositivo não encontrado na rede. Faça nova varredura.");
-        LanSession session = new LanSession(connect(peer.optString("ip"), peer.optInt("port")),
-                "initiator", this, true, pin);
+        if (ip != null && !ip.isEmpty() && port > 0) {
+            peer.put("ip", ip);
+            peer.put("port", port);
+        }
+
+        LanSession session = new LanSession(
+                connect(peer.optString("ip"), peer.optInt("port")), "initiator", this, true);
         session.start();
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
-            if (session.isReady()) break;
-            if (session.isClosed()) throw new IOException("O outro dispositivo recusou o pareamento.");
+            if (session.hasPendingPair()) break;
+            if (session.isClosed()) throw new IOException("O outro dispositivo não aceitou a conexão.");
             Thread.sleep(120);
         }
-        if (!session.isReady()) {
-            session.close("Tempo esgotado no pareamento");
-            throw new IOException("Tempo esgotado. Confira se o PIN exibido é o mesmo.");
+        if (!session.hasPendingPair()) {
+            session.close("Tempo esgotado ao pedir o pareamento");
+            throw new IOException("O dispositivo não respondeu ao pedido de pareamento.");
         }
-        JSONObject device = session.remoteDevice();
-        sessions.put(device.optString("id"), session);
         JSONObject result = new JSONObject();
         result.put("ok", true);
-        result.put("device", device);
+        result.put("pending", true);
         return result;
     }
 
     public JSONObject acceptPairing(String remoteId) throws Exception {
         LanSession session = findPending(remoteId);
         if (session == null) throw new IOException("Nenhuma solicitação pendente deste dispositivo");
-        JSONObject device = session.acceptPairing();
+        session.acceptPairing();
+        long deadline = System.currentTimeMillis() + 125_000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (session.isReady()) break;
+            if (session.isClosed()) {
+                throw new IOException("O outro aparelho não confirmou o código a tempo.");
+            }
+            Thread.sleep(150);
+        }
+        if (!session.isReady()) {
+            session.close("Tempo esgotado no pareamento");
+            throw new IOException("Tempo esgotado. Confirme o mesmo código nos dois aparelhos.");
+        }
+        JSONObject device = session.remoteDevice();
+        pendingPairs.remove(remoteId, session);
         sessions.put(remoteId, session);
         return device;
     }
 
     public void rejectPairing(String remoteId) {
         LanSession session = findPending(remoteId);
+        pendingPairs.remove(remoteId);
         if (session != null) session.rejectPairing("Recusado pelo usuário");
+    }
+
+    /** Endereço local (IP + porta TCP) usado no QR Code de pareamento. */
+    public JSONObject localEndpoint() {
+        JSONObject endpoint = new JSONObject();
+        List<String> addresses = localAddresses();
+        try {
+            endpoint.put("ip", addresses.isEmpty() ? "" : addresses.get(0));
+            endpoint.put("port", tcpPort);
+            endpoint.put("deviceId", deviceId);
+            endpoint.put("deviceName", deviceName);
+        } catch (Exception ignored) {
+        }
+        return endpoint;
     }
 
     public JSONObject unpair(String remoteId) {
@@ -592,7 +806,7 @@ public class LanEngine implements LanSession.Host {
             throw new IOException("Dispositivo não pareado. Faça o pareamento por PIN.");
         }
         LanSession session = new LanSession(connect(peer.optString("ip"), peer.optInt("port")),
-                "initiator", this, false, "");
+                "initiator", this, false);
         session.start();
         long deadline = System.currentTimeMillis() + 12_000;
         while (System.currentTimeMillis() < deadline) {

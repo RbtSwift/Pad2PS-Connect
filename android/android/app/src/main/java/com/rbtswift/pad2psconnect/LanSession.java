@@ -48,6 +48,9 @@ class LanSession {
 
         void onFileDownloadRequested(LanSession session, String path);
 
+        /** Sessão aguardando a confirmação do código SAS nos dois aparelhos. */
+        void onPairingPending(LanSession session, String code);
+
         IncomingTarget openIncoming(String name) throws IOException;
 
         boolean allowIncomingFiles();
@@ -98,9 +101,10 @@ class LanSession {
     private byte[] transcript;
     private boolean ready;
     private boolean pairMode;
-    private String pairPin;
     private boolean pendingPair;
-    private String pendingPairKey;
+    private boolean pairLocalAccepted;
+    private boolean pairRemoteAccepted;
+    private String pairCode = "";
 
     private final Map<String, Incoming> incoming = new ConcurrentHashMap<>();
     private final Map<String, Outgoing> outgoing = new ConcurrentHashMap<>();
@@ -139,12 +143,11 @@ class LanSession {
         }
     }
 
-    LanSession(Socket socket, String role, Host host, boolean pairMode, String pin) throws Exception {
+    LanSession(Socket socket, String role, Host host, boolean pairMode) throws Exception {
         this.socket = socket;
         this.role = role;
         this.host = host;
         this.pairMode = pairMode;
-        this.pairPin = pin == null ? "" : pin;
         this.keyPair = LanCrypto.generateKeyPair();
         this.input = new BufferedInputStream(socket.getInputStream());
         this.output = socket.getOutputStream();
@@ -227,7 +230,7 @@ class LanSession {
             device.put("ip", socket.getInetAddress() == null ? "" : socket.getInetAddress().getHostAddress());
             device.put("port", source.optInt("port"));
             device.put("fingerprint", source.optString("fingerprint"));
-            device.put("pin", source.optString("sessionPin"));
+            device.put("pin", pairCode.isEmpty() ? source.optString("sessionPin") : pairCode);
             device.put("battery", source.opt("battery"));
             device.put("charging", source.optBoolean("charging"));
             device.put("paired", ready);
@@ -350,24 +353,26 @@ class LanSession {
             case "auth:failed":
                 close(frame.optString("reason", "Autenticação recusada"));
                 break;
-            case "pair:request": {
-                if (!"responder".equals(role) || remote == null) return;
-                String received = LanCrypto.normalizePin(frame.optString("pin"));
-                String expected = LanCrypto.normalizePin(host.sessionPin());
-                if (received.isEmpty() || !received.equals(expected)) {
-                    sendPlain(event2("pair:reply", "accepted", false, "reason",
-                            "PIN incorreto. Confira o código exibido no outro dispositivo."));
-                    close("PIN de pareamento incorreto");
+            case "pair:accept": {
+                if (remote == null || !pendingPair) return;
+                String expected = LanCrypto.pairAcceptMac(transcript);
+                if (!LanCrypto.safeEquals(expected, frame.optString("mac"))) {
+                    close("Confirmação de pareamento inválida");
                     return;
                 }
-                pendingPair = true;
-                host.emit(event("pairing:incoming", "device", remoteDeviceWithoutPaired()));
+                pairRemoteAccepted = true;
+                maybeFinishPairing();
                 break;
             }
             case "pair:reply": {
-                if (!"initiator".equals(role) || remote == null) return;
+                if (remote == null) return;
                 if (!frame.optBoolean("accepted")) {
                     close(frame.optString("reason", "Pareamento recusado"));
+                    return;
+                }
+                if (!"initiator".equals(role)) return;
+                if (!pairLocalAccepted) {
+                    close("O outro dispositivo confirmou um código que não foi aceito aqui");
                     return;
                 }
                 String pairKey = frame.optString("pairKey");
@@ -415,22 +420,39 @@ class LanSession {
     }
 
     private void afterHello() throws Exception {
-        if (!"initiator".equals(role)) return;
         if (pairMode) {
-            JSONObject request = new JSONObject();
-            request.put("t", "pair:request");
-            request.put("pin", pairPin);
-            request.put("id", host.identity().optString("id"));
-            request.put("name", host.identity().optString("name"));
-            sendPlain(request);
+            beginPairing();
             return;
         }
+        if (!"initiator".equals(role)) return;
         JSONObject paired = host.pairedRecord(remote.optString("id"));
         if (paired == null) {
-            close("Dispositivo não pareado. Use o pareamento por PIN.");
+            close("Dispositivo não pareado. Solicite o pareamento pela rede local.");
             return;
         }
         sendPlain(event("auth", "proof", LanCrypto.proof(paired.optString("pairKey"), transcript)));
+    }
+
+    /** Deriva o código SAS do transcript e abre a confirmação nos dois aparelhos. */
+    private void beginPairing() {
+        pendingPair = true;
+        pairCode = LanCrypto.pairingCode(transcript);
+        host.onPairingPending(this, pairCode);
+    }
+
+    /** Confirma o código exibido; a conclusão depende da confirmação dos dois lados. */
+    private void maybeFinishPairing() throws Exception {
+        if (!pairLocalAccepted || !pairRemoteAccepted) return;
+        if (!"responder".equals(role) || ready) return;
+        String pairKey = LanCrypto.randomHex(32);
+        host.savePaired(remote, pairKey);
+        JSONObject reply = new JSONObject();
+        reply.put("t", "pair:reply");
+        reply.put("accepted", true);
+        reply.put("pairKey", pairKey);
+        reply.put("device", publicInfo());
+        sendPlain(reply);
+        markReady();
     }
 
     private JSONObject publicInfo() {
@@ -460,21 +482,19 @@ class LanSession {
         host.onSessionReady(this);
     }
 
-    /** Respondedor confirma o pareamento (acionado pela interface do usuário). */
+    /** Usuário confirma o código exibido (ambos os papéis usam o mesmo fluxo). */
     JSONObject acceptPairing() throws Exception {
         if (!pendingPair || remote == null) {
             throw new IllegalStateException("Nenhuma solicitação pendente");
         }
-        String pairKey = LanCrypto.randomHex(32);
-        pendingPairKey = pairKey;
-        host.savePaired(remote, pairKey);
-        JSONObject reply = new JSONObject();
-        reply.put("t", "pair:reply");
-        reply.put("accepted", true);
-        reply.put("pairKey", pairKey);
-        reply.put("device", publicInfo());
-        sendPlain(reply);
-        markReady();
+        if (!pairLocalAccepted) {
+            pairLocalAccepted = true;
+            JSONObject accept = new JSONObject();
+            accept.put("t", "pair:accept");
+            accept.put("mac", LanCrypto.pairAcceptMac(transcript));
+            sendPlain(accept);
+        }
+        maybeFinishPairing();
         return remoteDevice();
     }
 

@@ -80,6 +80,8 @@ export type ConnectServiceEvent =
   | {type: 'url:received'; url: string}
   | {type: 'clipboard:synced'; target: Device | null; text: string}
   | {type: 'clipboard:received'; text: string}
+  | {type: 'notification:received'; app: string; sender: string; message: string}
+  | {type: 'call:received'; state: 'ringing' | 'active' | 'idle'; number: string}
   | {type: 'remote:action'; target: Device | null; actionLabel: string}
   | {type: 'remote:text'; target: Device | null; text: string}
   | {type: 'remote:command'; target: Device | null; command: RemoteCommand}
@@ -462,6 +464,25 @@ class ConnectService {
         this.emit({type: 'clipboard:received', text: event.text});
         break;
       }
+      case 'notification': {
+        this.addLog(`Notificação espelhada — ${event.app || event.sender}: ${event.message}`);
+        this.emit({
+          type: 'notification:received',
+          app: event.app,
+          sender: event.sender,
+          message: event.message,
+        });
+        break;
+      }
+      case 'call': {
+        this.addLog(
+          event.state === 'ringing'
+            ? `Chamada recebida${event.number ? ` de ${event.number}` : ''}`
+            : `Chamada ${event.state}${event.number ? ` (${event.number})` : ''}`
+        );
+        this.emit({type: 'call:received', state: event.state, number: event.number});
+        break;
+      }
       case 'url': {
         this.addLog(`Link recebido e aberto no navegador: ${event.url}`);
         this.emit({type: 'url:received', url: event.url});
@@ -676,19 +697,97 @@ class ConnectService {
     this.emit({type: 'pairing:requested', device, mode});
   }
 
+  /**
+   * Inicia a sessão de pareamento: o backend deriva o mesmo código SAS dos dois
+   * lados e emite `pairing:incoming` para abrir a confirmação.
+   */
+  async startPairing(target: {
+    deviceId: string;
+    ip?: string;
+    port?: number;
+  }): Promise<void> {
+    if (!this.started || !this.bridge) {
+      this.addLog('Pareamento indisponível: bridge nativo ausente.');
+      throw new Error('Bridge nativo indisponível para pareamento');
+    }
+    await this.bridge.pair({deviceId: target.deviceId, ip: target.ip, port: target.port});
+    this.addLog(`Pareamento iniciado com ${target.deviceId} — confirme o código exibido nos dois aparelhos`);
+  }
+
+  /** Pede ao Android as permissões de mídia/SMS/telefone/localização quando aplicável. */
+  async requestAndroidPermissions(
+    kind: 'media' | 'sms' | 'phone' | 'location'
+  ): Promise<void> {
+    if (!this.bridge) return;
+    const method =
+      kind === 'media'
+        ? this.bridge.requestMediaPermissions
+        : kind === 'sms'
+        ? this.bridge.requestSmsPermissions
+        : kind === 'phone'
+        ? this.bridge.requestPhonePermissions
+        : this.bridge.requestLocationPermissions;
+    try {
+      await method?.call(this.bridge);
+    } catch (error) {
+      this.addLog(`Falha ao solicitar permissão (${kind}): ${(error as Error).message}`);
+    }
+  }
+
+  async notificationAccessGranted(): Promise<boolean> {
+    try {
+      return Boolean((await this.bridge?.notificationAccess?.())?.granted);
+    } catch {
+      return false;
+    }
+  }
+
+  async openNotificationSettings(): Promise<void> {
+    await this.bridge?.openNotificationSettings?.();
+  }
+
+  async allFilesAccessGranted(): Promise<boolean> {
+    try {
+      return Boolean((await this.bridge?.allFilesAccess?.())?.granted);
+    } catch {
+      return false;
+    }
+  }
+
+  async openAllFilesAccessSettings(): Promise<void> {
+    await this.bridge?.openAllFilesAccessSettings?.();
+  }
+
+  async currentWifiSsid(): Promise<string> {
+    try {
+      return (await this.bridge?.wifiSsid?.())?.ssid ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** Endereço local (IP + porta TCP) para o QR Code de pareamento. */
+  async getLocalEndpoint(): Promise<{ip: string; port: number; deviceId: string; deviceName: string} | null> {
+    if (!this.started || !this.bridge || typeof this.bridge.localEndpoint !== 'function') return null;
+    try {
+      const endpoint = await this.bridge.localEndpoint();
+      if (!endpoint || !endpoint.ip || !endpoint.port) return null;
+      return endpoint;
+    } catch {
+      return null;
+    }
+  }
+
   async acceptPairing(device: Device): Promise<Device> {
     if (!this.started || !this.bridge) {
       this.addLog('Pareamento indisponível: bridge nativo ausente.');
       throw new Error('Bridge nativo indisponível para pareamento');
     }
 
-    const inbound = this.pendingIncoming.has(device.id);
-    const result = inbound
-      ? await this.bridge.acceptPairing({deviceId: device.id, pin: device.pairingCode})
-      : await this.bridge.pair({deviceId: device.id, pin: device.pairingCode});
+    const result = await this.bridge.acceptPairing({deviceId: device.id});
 
     if (!result || result.ok === false) {
-      const reason = result?.error ?? 'PIN inválido ou dispositivo inacessível';
+      const reason = result?.error ?? 'O outro aparelho não confirmou o código';
       this.addLog(`Pareamento com ${device.name} falhou: ${reason}`);
       this.emit({type: 'pairing:rejected', device, reason});
       throw new Error(reason);

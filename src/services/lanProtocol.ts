@@ -63,7 +63,7 @@ export interface BridgeSpecs {
 export type BridgeEvent =
   | {type: 'device'; device: BridgeDevice}
   | {type: 'device:lost'; id: string}
-  | {type: 'pairing:incoming'; device: BridgeDevice}
+  | {type: 'pairing:incoming'; device: BridgeDevice; code?: string}
   | {type: 'pairing:accepted'; device: BridgeDevice}
   | {type: 'pairing:rejected'; device: BridgeDevice; reason?: string}
   | {type: 'ping'; device: BridgeDevice; latencyMs: number}
@@ -77,6 +77,8 @@ export type BridgeEvent =
     }
   | {type: 'file:received'; name: string; path: string; size: number}
   | {type: 'clipboard'; text: string; deviceId?: string}
+  | {type: 'notification'; app: string; sender: string; message: string}
+  | {type: 'call'; state: 'ringing' | 'active' | 'idle'; number: string}
   | {type: 'url'; url: string; deviceId?: string}
   | {type: 'alarm'; device?: BridgeDevice; durationMs?: number}
   | {type: 'specs'; scope: 'local' | 'remote'; specs: BridgeSpecs; deviceId?: string}
@@ -111,8 +113,19 @@ export interface LanBridge {
   stop(): Promise<void>;
   scan(opts?: {timeoutMs?: number}): Promise<BridgeDevice[]>;
   getState(): Promise<{devices: BridgeDevice[]; sessionPin: string; deviceId: string}>;
-  pair(opts: {deviceId: string; pin: string}): Promise<BridgePairResult>;
-  acceptPairing(opts: {deviceId: string; pin: string}): Promise<BridgePairResult>;
+  /** Pareia por código verificado (SAS). `ip`/`port` permitem destino vindo do QR Code. */
+  pair(opts: {deviceId: string; ip?: string; port?: number}): Promise<BridgePairResult>;
+  acceptPairing(opts: {deviceId: string}): Promise<BridgePairResult>;
+  localEndpoint?(): Promise<{ip: string; port: number; deviceId: string; deviceName: string}>;
+  requestMediaPermissions?(): Promise<void>;
+  requestSmsPermissions?(): Promise<void>;
+  requestPhonePermissions?(): Promise<void>;
+  requestLocationPermissions?(): Promise<void>;
+  notificationAccess?(): Promise<{granted: boolean}>;
+  openNotificationSettings?(): Promise<void>;
+  allFilesAccess?(): Promise<{granted: boolean}>;
+  openAllFilesAccessSettings?(): Promise<void>;
+  wifiSsid?(): Promise<{ssid: string}>;
   rejectPairing(opts: {deviceId: string}): Promise<void>;
   unpair(opts: {deviceId: string}): Promise<void>;
   ping(opts: {deviceId: string}): Promise<{latencyMs: number}>;

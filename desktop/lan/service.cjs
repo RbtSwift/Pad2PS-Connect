@@ -121,9 +121,7 @@ class LanService extends EventEmitter {
     if (this.batteryTimer.unref) this.batteryTimer.unref();
 
     this.started = true;
-    this.log(
-      `Pad2PS Connect pronto: "${this.deviceName}" escutando TCP ${this.port} — PIN da sessão ${this.sessionPin}`
-    );
+    this.log(`Pad2PS Connect pronto: "${this.deviceName}" escutando TCP ${this.port}`);
     return this.info();
   }
 
@@ -242,16 +240,23 @@ class LanService extends EventEmitter {
 
     session.on('paired', ({device}) => {
       const decorated = this.decorate({...device, paired: true});
+      this.pendingPairing.delete(decorated.id);
       this.sessions.set(decorated.id, session);
       this.discovery?.markPaired(decorated.id, true);
       this.emitEvent({type: 'pairing:accepted', device: decorated});
       this.log(`Pareamento concluído com ${decorated.name}`);
     });
 
-    session.on('pairing:request', ({device, pin}) => {
+    session.on('pairing:request', ({device, code}) => {
       this.pendingPairing.set(device.id, session);
-      this.emitEvent({type: 'pairing:incoming', device: this.decorate({...device, paired: false})});
-      this.log(`Solicitação de pareamento de ${device.name} (${device.ip})${pin ? ' — PIN conferido' : ''}`);
+      this.emitEvent({
+        type: 'pairing:incoming',
+        device: this.decorate({...device, paired: false, pin: code}),
+        code,
+      });
+      this.log(
+        `Código de verificação ${code} gerado com ${device.name} (${device.ip}) — confirme nos dois aparelhos`
+      );
     });
 
     session.on('pairing:rejected', ({device, reason}) => {
@@ -282,7 +287,24 @@ class LanService extends EventEmitter {
     session.on('command', ({command, device}) => {
       void this.runRemoteCommand(command, device);
     });
-    session.on('sms', ({text}) => this.log(`Mensagem recebida do celular: ${text}`));
+    session.on('sms', ({text}) => {
+      this.emitEvent({type: 'sms', text});
+      this.log(`Mensagem recebida do celular: ${text}`);
+    });
+
+    session.on('notification', ({app, sender, message}) => {
+      this.emitEvent({type: 'notification', app, sender, message});
+      this.log(`Notificação de ${app || sender}: ${message}`);
+    });
+
+    session.on('call', ({state, number}) => {
+      this.emitEvent({type: 'call', state, number});
+      this.log(
+        state === 'ringing'
+          ? `Chamada recebida${number ? ` de ${number}` : ''}`
+          : `Chamada ${state}${number ? ` (${number})` : ''}`
+      );
+    });
     session.on('slide', ({value}) => this.log(`Apresentação remota: slide ${value}`));
 
     session.on('specs:request', () => {
@@ -381,15 +403,43 @@ class LanService extends EventEmitter {
 
   /* ---------------- pairing ---------------- */
 
-  async pair({deviceId, pin}) {
+  /**
+   * Abre a sessão de pareamento (SAS). Retorna assim que o código é derivado;
+   * a conclusão depende da confirmação nos dois aparelhos.
+   * `ip`/`port` permitem parear com um destino lido do QR Code, mesmo sem anúncio UDP.
+   */
+  async pair({deviceId, ip, port}) {
     if (!deviceId) throw new Error('Dispositivo inválido');
-    const peer = this.roster.get(deviceId) || this.discovery?.get(deviceId);
-    if (!peer) {
-      throw new Error('Dispositivo não está anunciando na rede. Verifique o Wi-Fi e faça nova varredura.');
-    }
+
     if (this.store.getPaired(deviceId)) {
       const session = await this.ensureSession(deviceId);
       return {ok: true, device: this.decorate(session.remoteDevice())};
+    }
+
+    let peer = this.roster.get(deviceId) || this.discovery?.get(deviceId) || null;
+    if (!peer && ip && port) {
+      peer = {
+        id: deviceId,
+        name: deviceId,
+        deviceType: 'mobile',
+        kind: 'phone',
+        os: '',
+        ip,
+        port: Number(port),
+        fingerprint: '',
+        battery: null,
+        charging: false,
+        paired: false,
+        online: true,
+      };
+      this.roster.set(deviceId, peer);
+    }
+    if (!peer) {
+      throw new Error('Dispositivo não está anunciando na rede. Verifique o Wi-Fi e faça nova varredura.');
+    }
+    if (ip && port && (peer.ip !== ip || Number(peer.port) !== Number(port))) {
+      peer = {...peer, ip, port: Number(port)};
+      this.roster.set(deviceId, peer);
     }
 
     const socket = await this.connectSocket(peer.ip, peer.port);
@@ -399,26 +449,42 @@ class LanService extends EventEmitter {
       store: this.store,
       downloadsDir: this.downloadsDir,
       mode: 'pair',
-      pin,
       targetId: deviceId,
       log: (message) => this.log(message),
     });
     this.wireSession(session);
 
-    const device = await this.waitReady(session, 25_000);
-    this.sessions.set(device.id, session);
-    this.discovery?.markPaired(device.id, true);
-    const decorated = this.decorate({...device, paired: true});
-    this.emitEvent({type: 'pairing:accepted', device: decorated});
-    return {ok: true, device: decorated};
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('O dispositivo não respondeu ao pedido de pareamento'));
+      }, 15_000);
+      const cleanup = () => {
+        clearTimeout(timer);
+        session.off('pairing:request', onCode);
+        session.off('close', onClose);
+      };
+      const onCode = () => {
+        cleanup();
+        resolve();
+      };
+      const onClose = (reason) => {
+        cleanup();
+        reject(new Error(reason || 'Conexão encerrada pelo dispositivo'));
+      };
+      session.once('pairing:request', onCode);
+      session.once('close', onClose);
+    });
+
+    return {ok: true, pending: true};
   }
 
   async acceptPairing({deviceId}) {
     const session = this.pendingPairing.get(deviceId);
     if (!session) throw new Error('Nenhuma solicitação pendente deste dispositivo');
-    const device = session.acceptPairing();
-    this.pendingPairing.delete(deviceId);
-    await this.waitReady(session, 8000);
+    session.acceptPairing();
+    const device = await this.waitReady(session, NET.PAIR_TIMEOUT_MS + 5000);
+    this.pendingPairing.delete(device.id);
     this.sessions.set(device.id, session);
     this.discovery?.markPaired(device.id, true);
     const decorated = this.decorate({...device, paired: true});
@@ -430,6 +496,12 @@ class LanService extends EventEmitter {
     const session = this.pendingPairing.get(deviceId);
     this.pendingPairing.delete(deviceId);
     if (session) session.rejectPairing('Recusado pelo usuário');
+  }
+
+  /** Endereço local usado no QR Code (IP da LAN + porta TCP da sessão). */
+  localEndpoint() {
+    const address = localAddresses()[0] || '';
+    return {ip: address, port: this.port, deviceId: this.store.identity.id, deviceName: this.deviceName};
   }
 
   unpair({deviceId}) {

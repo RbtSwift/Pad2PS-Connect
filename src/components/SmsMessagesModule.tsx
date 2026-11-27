@@ -1,6 +1,7 @@
 import {MessageSquare, Plus, Send, User, X} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useI18n} from '../i18n';
+import {connectService} from '../services/connectService';
 import type {SmsConversation} from '../types/connect';
 
 interface SmsMessagesModuleProps {
@@ -22,6 +23,11 @@ export function SmsMessagesModule({
   const [isComposingNew, setIsComposingNew] = useState(false);
   const [newRecipient, setNewRecipient] = useState('');
   const [newBody, setNewBody] = useState('');
+
+  // Permissões de SMS/contatos são pedidas ao abrir o módulo (Android).
+  useEffect(() => {
+    void connectService.requestAndroidPermissions('sms');
+  }, []);
 
   const activeConversation =
     conversations.find((c) => c.id === selectedId) ?? conversations[0];

@@ -8,8 +8,9 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useI18n} from '../i18n';
+import {connectService} from '../services/connectService';
 import type {NotificationItem} from '../types/connect';
 
 interface NotificationsModuleProps {
@@ -57,6 +58,14 @@ export function NotificationsModule({
   const {t, fmt} = useI18n();
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [expandedReplyId, setExpandedReplyId] = useState<string | null>(null);
+  const [notificationAccess, setNotificationAccess] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    void connectService.requestAndroidPermissions('phone');
+    void connectService.notificationAccessGranted().then((granted) => {
+      setNotificationAccess(granted);
+    });
+  }, []);
 
   const handleSendReply = (e: React.FormEvent, id: string) => {
     e.preventDefault();
@@ -82,6 +91,18 @@ export function NotificationsModule({
           <span>{notifications.length}</span>
         </span>
       </div>
+
+      {notificationAccess === false && (
+        <button
+          type="button"
+          onClick={() => void connectService.openNotificationSettings()}
+          className="h-9 px-3 rounded-xl text-[11px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          style={{backgroundColor: 'rgba(var(--accent-rgb), 0.85)'}}
+        >
+          <Bell className="w-3.5 h-3.5" />
+          <span>{t.notifications.enableAccess}</span>
+        </button>
+      )}
 
       {/* Call Status & Auto-Pause Setting */}
       <div

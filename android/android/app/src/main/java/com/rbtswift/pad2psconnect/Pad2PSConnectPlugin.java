@@ -103,8 +103,105 @@ public class Pad2PSConnectPlugin extends Plugin {
     public void pair(PluginCall call) {
         runAsync(call, c -> {
             String deviceId = c.getString("deviceId");
-            String pin = c.getString("pin");
-            c.resolve(toJSObject(engine.pair(deviceId, pin, 25_000)));
+            String ip = c.getString("ip");
+            Integer port = c.getInt("port", 0);
+            String name = c.getString("deviceName");
+            c.resolve(toJSObject(engine.pair(deviceId, ip, port == null ? 0 : port, name, 15_000)));
+        });
+    }
+
+    @PluginMethod
+    public void localEndpoint(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.localEndpoint())));
+    }
+
+    /* ---------------- permissões e serviços do sistema ---------------- */
+
+    private void runOnActivity(Runnable action) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(action);
+    }
+
+    @PluginMethod
+    public void requestMediaPermissions(PluginCall call) {
+        runOnActivity(() -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestMediaPermissions();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestSmsPermissions(PluginCall call) {
+        runOnActivity(() -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestSmsPermissions();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestPhonePermissions(PluginCall call) {
+        runOnActivity(() -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestPhonePermissions();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestLocationPermissions(PluginCall call) {
+        runOnActivity(() -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestLocationPermissions();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void notificationAccess(PluginCall call) {
+        runAsync(call, c -> {
+            JSObject result = new JSObject();
+            result.put("granted", engine.hasNotificationAccess());
+            c.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        runAsync(call, c -> {
+            engine.openNotificationSettings();
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void allFilesAccess(PluginCall call) {
+        runAsync(call, c -> {
+            JSObject result = new JSObject();
+            result.put("granted", engine.hasAllFilesAccess());
+            c.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void openAllFilesAccessSettings(PluginCall call) {
+        runAsync(call, c -> {
+            engine.openAllFilesAccessSettings();
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void wifiSsid(PluginCall call) {
+        runAsync(call, c -> {
+            JSObject result = new JSObject();
+            result.put("ssid", engine.currentSsid());
+            c.resolve(result);
         });
     }
 

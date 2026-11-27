@@ -16,6 +16,8 @@ const NET = {
   DEVICE_TTL_MS: 12000,
   CHUNK_SIZE: 32 * 1024,
   HANDSHAKE_TIMEOUT_MS: 12000,
+  /** Tempo para os dois usuários confirmarem o mesmo código SAS. */
+  PAIR_TIMEOUT_MS: 120000,
 };
 
 module.exports = {NET};

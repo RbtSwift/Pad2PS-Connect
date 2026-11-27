@@ -40,7 +40,6 @@ class LanSession extends EventEmitter {
     this.store = options.store;
     this.downloadsDir = options.downloadsDir;
     this.mode = options.mode === 'pair' ? 'pair' : 'trusted';
-    this.pin = options.pin || '';
     this.targetId = options.targetId || '';
     this.log = options.log || (() => {});
 
@@ -52,6 +51,10 @@ class LanSession extends EventEmitter {
     this.isReady = false;
     this.closed = false;
     this.state = 'handshake';
+    this.pairCode = '';
+    this.pairLocalAccepted = false;
+    this.pairRemoteAccepted = false;
+    this.pairTimer = null;
 
     this.incoming = new Map();
     this.outgoing = new Map();
@@ -85,7 +88,6 @@ class LanSession extends EventEmitter {
       kind: identity.kind,
       os: identity.os,
       port: identity.port,
-      sessionPin: identity.sessionPin,
       fingerprint: identity.fingerprint,
       battery: identity.battery,
       charging: identity.charging,
@@ -225,7 +227,6 @@ class LanSession extends EventEmitter {
           kind: typeof frame.kind === 'string' ? frame.kind : 'desktop',
           os: String(frame.os || ''),
           port: Number(frame.port) || 0,
-          sessionPin: String(frame.sessionPin || ''),
           fingerprint: String(frame.fingerprint || ''),
           battery: typeof frame.battery === 'number' ? frame.battery : null,
           charging: Boolean(frame.charging),
@@ -261,36 +262,31 @@ class LanSession extends EventEmitter {
         break;
       }
 
-      case 'pair:request': {
-        if (this.role !== 'responder' || !this.remote) return;
-        const received = c.normalizePin(frame.pin);
-        const expected = c.normalizePin(this.store.sessionPin);
-        if (!received || received !== expected) {
-          this.sendPlain({
-            t: 'pair:reply',
-            accepted: false,
-            reason: 'PIN incorreto. Confira o código exibido no outro dispositivo.',
-          });
-          this.destroy(new Error('PIN de pareamento incorreto'));
+      case 'pair:accept': {
+        if (!this.remote || this.state !== 'pending-pair') return;
+        const expected = c.pairAcceptMac(this.transcript);
+        if (!c.safeEqualHex(expected, String(frame.mac || ''))) {
+          this.destroy(new Error('Confirmação de pareamento inválida'));
           return;
         }
-        this.state = 'pending-pair';
-        this.emit('pairing:request', {
-          device: this.remoteDevice(),
-          pin: received,
-          source: 'request',
-        });
+        this.pairRemoteAccepted = true;
+        this.maybeFinishPairing();
         break;
       }
 
       case 'pair:reply': {
-        if (this.role !== 'initiator' || !this.remote) return;
+        if (!this.remote) return;
         if (!frame.accepted) {
           this.emit('pairing:rejected', {
             device: this.remoteDevice(),
             reason: frame.reason || 'Recusado pelo outro dispositivo',
           });
           this.destroy(new Error(frame.reason || 'Pareamento recusado'));
+          return;
+        }
+        if (this.role !== 'initiator') return;
+        if (!this.pairLocalAccepted) {
+          this.destroy(new Error('O outro dispositivo confirmou um código que não foi aceito aqui'));
           return;
         }
         const pairKey = String(frame.pairKey || '');
@@ -305,8 +301,7 @@ class LanSession extends EventEmitter {
           pairKey,
           lastIp: this.remoteAddress(),
         });
-        this.markReady();
-        this.emit('paired', {device: this.remoteDevice()});
+        this.finishPairing();
         break;
       }
 
@@ -327,30 +322,58 @@ class LanSession extends EventEmitter {
   }
 
   afterHello() {
-    if (this.role === 'initiator') {
-      if (this.mode === 'pair') {
-        this.sendPlain({
-          t: 'pair:request',
-          pin: this.pin,
-          id: this.identity.id,
-          name: this.identity.name,
-        });
-        return;
-      }
-      const paired = this.store.getPaired(this.remote.id);
-      if (!paired) {
-        this.destroy(new Error('Dispositivo não pareado. Use o pareamento por PIN.'));
-        return;
-      }
-      this.sendPlain({t: 'auth', proof: c.proofFor(paired.pairKey, this.transcript)});
+    if (this.mode === 'pair') {
+      this.beginPairing();
+      return;
     }
+    if (this.role !== 'initiator') return;
+    const paired = this.store.getPaired(this.remote.id);
+    if (!paired) {
+      this.destroy(new Error('Dispositivo não pareado. Solicite o pareamento pela rede local.'));
+      return;
+    }
+    this.sendPlain({t: 'auth', proof: c.proofFor(paired.pairKey, this.transcript)});
   }
 
-  /** Respondedor aceita o pareamento após o usuário confirmar na interface. */
+  /**
+   * Inicia o pareamento por código verificado (SAS): os dois lados derivam o
+   * mesmo código de 6 dígitos do transcript ECDH e precisam confirmá-lo.
+   */
+  beginPairing() {
+    clearTimeout(this.handshakeTimer);
+    this.state = 'pending-pair';
+    this.pairCode = c.pairingCode(this.transcript);
+    clearTimeout(this.pairTimer);
+    this.pairTimer = setTimeout(() => {
+      if (!this.isReady) this.destroy(new Error('Tempo esgotado aguardando confirmação do código'));
+    }, NET.PAIR_TIMEOUT_MS);
+    if (this.pairTimer.unref) this.pairTimer.unref();
+    this.emit('pairing:request', {
+      device: this.remoteDevice(),
+      code: this.pairCode,
+      source: this.role === 'initiator' ? 'request' : 'incoming',
+    });
+  }
+
+  /** Usuário confirma o código exibido; o pareamento só termina com os dois lados. */
   acceptPairing() {
     if (!this.remote || this.state !== 'pending-pair') {
       throw new Error('Nenhuma solicitação de pareamento pendente');
     }
+    if (!this.pairLocalAccepted) {
+      this.pairLocalAccepted = true;
+      this.sendPlain({t: 'pair:accept', mac: c.pairAcceptMac(this.transcript)}).catch((error) =>
+        this.destroy(error)
+      );
+    }
+    this.maybeFinishPairing();
+    return this.remoteDevice();
+  }
+
+  /** Só quem responde gera a chave de pareamento, e só depois das duas confirmações. */
+  maybeFinishPairing() {
+    if (!this.pairLocalAccepted || !this.pairRemoteAccepted) return;
+    if (this.role !== 'responder' || this.isReady) return;
     const pairKey = c.randomHex(32);
     this.store.upsertPaired({
       id: this.remote.id,
@@ -360,14 +383,20 @@ class LanSession extends EventEmitter {
       lastIp: this.remoteAddress(),
     });
     this.sendPlain({t: 'pair:reply', accepted: true, pairKey, device: this.publicInfo()});
-    this.markReady();
-    this.emit('paired', {device: this.remoteDevice()});
-    return this.remoteDevice();
+    this.finishPairing();
   }
 
-  rejectPairing(reason = 'Recusado pelo anfitrião') {
+  finishPairing() {
+    if (this.isReady) return;
+    clearTimeout(this.pairTimer);
+    this.pairTimer = null;
+    this.markReady();
+    this.emit('paired', {device: this.remoteDevice()});
+  }
+
+  rejectPairing(reason = 'Recusado pelo usuário') {
     if (this.state === 'pending-pair') {
-      this.sendPlain({t: 'pair:reply', accepted: false, reason});
+      this.sendPlain({t: 'pair:reply', accepted: false, reason}).catch(() => undefined);
     }
     this.destroy(new Error(reason));
   }
@@ -399,7 +428,7 @@ class LanSession extends EventEmitter {
       ip: this.remoteAddress(),
       port: Number(remote.port) || 0,
       fingerprint: remote.fingerprint || '',
-      pin: remote.sessionPin || '',
+      pin: this.pairCode || '',
       battery: typeof remote.battery === 'number' ? remote.battery : null,
       charging: Boolean(remote.charging),
       paired: true,
@@ -468,6 +497,23 @@ class LanSession extends EventEmitter {
 
       case 'sms':
         this.emit('sms', {text: String(message.text || ''), device: this.remoteDevice()});
+        break;
+
+      case 'notification':
+        this.emit('notification', {
+          app: String(message.app || ''),
+          sender: String(message.sender || ''),
+          message: String(message.message || ''),
+          device: this.remoteDevice(),
+        });
+        break;
+
+      case 'call':
+        this.emit('call', {
+          state: String(message.state || 'idle'),
+          number: String(message.number || ''),
+          device: this.remoteDevice(),
+        });
         break;
 
       case 'slide':
@@ -748,6 +794,8 @@ class LanSession extends EventEmitter {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.handshakeTimer);
+    clearTimeout(this.pairTimer);
+    this.pairTimer = null;
     this.incoming.forEach((entry) => {
       try {
         entry.stream.destroy();

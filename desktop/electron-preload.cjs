@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('pad2psConnect', {
   getState: invoke('lan:getState'),
   pair: invoke('lan:pair'),
   acceptPairing: invoke('lan:acceptPairing'),
+  localEndpoint: invoke('lan:localEndpoint'),
   rejectPairing: invoke('lan:rejectPairing'),
   unpair: invoke('lan:unpair'),
   ping: invoke('lan:ping'),

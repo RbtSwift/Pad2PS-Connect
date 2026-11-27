@@ -10,6 +10,8 @@
 const crypto = require('crypto');
 
 const HKDF_INFO = Buffer.from('pad2ps-connect-v1');
+const SAS_INFO = Buffer.from('pad2ps-connect-sas-v1');
+const PAIR_ACCEPT_INFO = Buffer.from('pad2ps-pair-accept');
 const GCM_TAG_BYTES = 16;
 
 function randomHex(bytes = 32) {
@@ -66,6 +68,23 @@ function sessionTranscript({initiatorPub, responderPub, initiatorId, responderId
       Buffer.from(String(responderId), 'utf8'),
     ])
   );
+}
+
+/**
+ * Código de verificação de 6 dígitos derivado do transcript da sessão (SAS).
+ * Ambos os lados calculam exatamente o mesmo valor após o handshake ECDH,
+ * sem que nenhum PIN seja trocado pelo usuário (modelo KDE Connect / Bluetooth).
+ */
+function pairingCode(transcript) {
+  const mac = crypto.createHmac('sha256', transcript).update(SAS_INFO).digest();
+  const value = mac.readUInt32BE(0) % 1000000;
+  const digits = String(value).padStart(6, '0');
+  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+}
+
+/** MAC que confirma a aceitação do código exibido nos dois aparelhos. */
+function pairAcceptMac(transcript) {
+  return crypto.createHmac('sha256', transcript).update(PAIR_ACCEPT_INFO).digest('hex');
 }
 
 function proofFor(pairKeyHex, transcript) {
@@ -125,6 +144,8 @@ module.exports = {
   createEcdh,
   deriveTrafficKey,
   sessionTranscript,
+  pairingCode,
+  pairAcceptMac,
   proofFor,
   safeEqualHex,
   sealJson,

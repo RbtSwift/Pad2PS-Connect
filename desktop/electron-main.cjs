@@ -78,6 +78,7 @@ const handlers = {
   'lan:getState': () => service.getState(),
   'lan:pair': (options) => service.pair(options || {}),
   'lan:acceptPairing': (options) => service.acceptPairing(options || {}),
+  'lan:localEndpoint': () => service.localEndpoint(),
   'lan:rejectPairing': (options) => service.rejectPairing(options || {}),
   'lan:unpair': (options) => service.unpair(options || {}),
   'lan:ping': (options) => service.ping(options || {}),

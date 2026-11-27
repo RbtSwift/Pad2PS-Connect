@@ -1,6 +1,7 @@
 import {ArrowRight, Plus, Sparkles, Trash2, X, Zap} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {useI18n} from '../i18n';
+import {connectService} from '../services/connectService';
 import {
   AUTOMATION_ACTION_KEYS,
   AUTOMATION_TRIGGER_KEYS,
@@ -32,6 +33,11 @@ export function AutomationsModule({
   const [selectedAction, setSelectedAction] = useState<AutomationActionKey>(
     AUTOMATION_ACTION_KEYS[1]
   );
+
+  // Localização é necessária para ler o SSID da rede nas automações por contexto.
+  useEffect(() => {
+    void connectService.requestAndroidPermissions('location');
+  }, []);
 
   useEffect(() => {
     if (!isModalOpen) return;

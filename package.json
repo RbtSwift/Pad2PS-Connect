@@ -1,7 +1,7 @@
 {
   "name": "pad2ps-connect",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Pad2PS Connect — integração em rede local (Wi-Fi/LAN) entre PC (Linux/Windows) e Android: transferência de arquivos, clipboard, controle remoto e descoberta UDP.",
   "author": {
@@ -34,6 +34,7 @@
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "qrcode.react": "^4.2.0",

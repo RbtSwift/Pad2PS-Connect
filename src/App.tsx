@@ -3,10 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {FindDeviceModal} from './components/FindDeviceModal';
 import {OnboardingModal} from './components/OnboardingModal';
-import {PairingModal, type PairingModalMode} from './components/PairingModal';
+import {
+  PairingModal,
+  type HostEndpoint,
+  type PairingModalMode,
+  type ScannedPairPayload,
+} from './components/PairingModal';
 import {PluginSettingsModal} from './components/PluginSettingsModal';
 import {ToastStack} from './components/ToastStack';
 import {
@@ -27,7 +32,6 @@ import {
   INITIAL_SMS_CONVERSATIONS,
   INITIAL_TRANSFERS,
   detectLocalHostInfo,
-  generateSessionPairingCode,
   type AutomationActionKey,
   type AutomationRule,
   type AutomationTriggerKey,
@@ -107,7 +111,7 @@ export default function App() {
   const [hostInfo, setHostInfo] = useState<HostMachineInfo>(() =>
     detectLocalHostInfo(connectService.loadGeneralSettings().deviceName)
   );
-  const sessionCode = useMemo(() => generateSessionPairingCode(), []);
+  const [hostEndpoint, setHostEndpoint] = useState<HostEndpoint | null>(null);
 
   // Zero-Data Device Roster
   const [devices, setDevices] = useState<Device[]>(INITIAL_DEVICES);
@@ -181,6 +185,17 @@ export default function App() {
       window.removeEventListener('offline', syncNetworkState);
     };
   }, [generalSettings.deviceName]);
+
+  // Endereço local (IP + porta TCP) usado no QR Code de pareamento
+  useEffect(() => {
+    let cancelled = false;
+    void connectService.getLocalEndpoint().then((endpoint) => {
+      if (!cancelled) setHostEndpoint(endpoint);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPairingModalOpen, hostInfo.deviceType]);
 
   const pushToast = useCallback(
     (
@@ -267,6 +282,19 @@ export default function App() {
         case 'clipboard:received':
           setClipboardText(event.text);
           pushToast(t.clipboard.title, event.text.slice(0, 90), 'accent', true);
+          break;
+        case 'notification:received':
+          pushToast(
+            `${event.app || t.notifications.title}`,
+            `${event.sender ? `${event.sender}: ` : ''}${event.message}`.slice(0, 140),
+            'accent',
+            true
+          );
+          break;
+        case 'call:received':
+          if (event.state === 'ringing') {
+            pushToast(t.notifications.title, `${event.number || t.common.unknownTarget}`, 'accent', true);
+          }
           break;
         case 'file:progress':
           setTransfers((prev) => {
@@ -408,12 +436,52 @@ export default function App() {
     mode: PairingModalMode = 'code'
   ) => {
     connectService.requestPairing(device, mode);
-    connectService.addLog(
-      fmt(t.logEvents.pairingRequested, {mode, name: device.name, ip: device.ip})
-    );
     setPairingMode(mode);
     setPairingTarget(device);
     setIsPairingModalOpen(true);
+
+    if (mode !== 'code') return;
+
+    connectService.addLog(
+      fmt(t.logEvents.pairingRequested, {mode, name: device.name, ip: device.ip})
+    );
+    void connectService.startPairing({deviceId: device.id}).catch((error: Error) => {
+      connectService.addLog(`Falha ao iniciar pareamento: ${error.message}`);
+      setPairingTarget(null);
+      setIsPairingModalOpen(false);
+      pushToast(t.pairing.title, error.message, 'warning');
+    });
+  };
+
+  // QR Code escaneado: conecta e inicia o pareamento direto com o aparelho alvo
+  const handleScannedPairing = (payload: ScannedPairPayload) => {
+    const scanned: Device = {
+      id: payload.deviceId,
+      name: payload.deviceName || payload.deviceId,
+      os: '',
+      deviceType: 'mobile',
+      kind: 'phone',
+      state: 'available',
+      ip: payload.ip,
+      battery: null,
+      charging: false,
+      pairingCode: '',
+      fingerprint: '',
+    };
+    setPairingMode('code');
+    setPairingTarget(scanned);
+    setIsPairingModalOpen(true);
+    connectService.addLog(
+      `QR Code lido: ${scanned.name} em ${payload.ip}:${payload.port} — iniciando pareamento`
+    );
+    void connectService
+      .startPairing({deviceId: payload.deviceId, ip: payload.ip, port: payload.port})
+      .catch((error: Error) => {
+        connectService.addLog(`Falha no pareamento por QR Code: ${error.message}`);
+        setPairingTarget(null);
+        setIsPairingModalOpen(false);
+        pushToast(t.pairing.title, error.message, 'warning');
+      });
   };
 
   const handleOpenDesktopQrPairing = () => {
@@ -1002,11 +1070,12 @@ export default function App() {
         isOpen={isPairingModalOpen}
         device={pairingTarget}
         hostInfo={hostInfo}
-        sessionCode={sessionCode}
+        hostEndpoint={hostEndpoint}
         initialMode={pairingMode}
         canScanQr={isMobile}
         onAccept={handleAcceptPairing}
         onReject={handleRejectPairing}
+        onScanned={handleScannedPairing}
         onClose={() => {
           setIsPairingModalOpen(false);
           setPairingTarget(null);

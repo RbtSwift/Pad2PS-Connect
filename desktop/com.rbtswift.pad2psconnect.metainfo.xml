@@ -12,7 +12,8 @@
     <p>
       Pad2PS Connect conecta computadores Linux/Windows e celulares Android na mesma rede
       Wi-Fi ou LAN, sem servidores, contas ou custos: a descoberta usa UDP 1716, o pareamento
-      usa PIN de 6 dígitos com troca de chaves ECDH e as sessões são cifradas com AES-256-GCM.
+      usa um código de verificação de 6 dígitos derivado do handshake ECDH e as sessões são
+      cifradas com AES-256-GCM.
     </p>
     <p>Recursos: transferência de arquivos e links, clipboard sincronizado, ping de latência, alarme de localização, ficha técnica real do dispositivo e logs de rede.</p>
   </description>
@@ -23,6 +24,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.1" date="2026-11-27">
+      <description>
+        <p>Pareamento com código verificado (SAS) igual nos dois aparelhos, scanner de QR Code com câmera no Android, atalho do Flatpak corrigido e versão inicial renomeada para 1.0.x.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-26">
       <description>
         <p>Primeira versão de teste: descoberta UDP, pareamento por PIN/QR, transferências reais, clipboard, alarme e especificações do dispositivo.</p>

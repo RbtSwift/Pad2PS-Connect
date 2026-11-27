@@ -21,6 +21,7 @@ import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.ECPublicKeySpec;
 import java.util.Arrays;
+import java.util.Locale;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
@@ -174,6 +175,34 @@ final class LanCrypto {
         out.write(initiatorBytes, 0, initiatorBytes.length);
         out.write(responderBytes, 0, responderBytes.length);
         return sha256(out.toByteArray());
+    }
+
+    /** Código SAS de 6 dígitos derivado do transcript (idêntico ao desktop). */
+    static String pairingCode(byte[] transcript) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(transcript, "HmacSHA256"));
+            byte[] digest = mac.doFinal("pad2ps-connect-sas-v1".getBytes(StandardCharsets.UTF_8));
+            long value = (((long) (digest[0] & 0xff) << 24)
+                    | ((long) (digest[1] & 0xff) << 16)
+                    | ((long) (digest[2] & 0xff) << 8)
+                    | (long) (digest[3] & 0xff)) % 1_000_000L;
+            String digits = String.format(Locale.US, "%06d", value);
+            return digits.substring(0, 3) + " " + digits.substring(3);
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    /** MAC da confirmação do código exibido nos dois aparelhos. */
+    static String pairAcceptMac(byte[] transcript) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(transcript, "HmacSHA256"));
+            return toHex(mac.doFinal("pad2ps-pair-accept".getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
     }
 
     static String proof(String pairKeyHex, byte[] transcript) {

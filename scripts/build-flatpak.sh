@@ -15,10 +15,16 @@ fi
 npm run build
 (cd desktop && npm run prepare-web && npx electron-builder --linux dir --publish never)
 
+VERSION="$(node -p "require('./package.json').version")"
+BUNDLE="release/Pad2PS-Connect-${VERSION}-x86_64.flatpak"
+
 cd desktop
 flatpak-builder --force-clean --user --default-branch=stable \
   --install-deps-from=flathub \
   --repo=flatpak_repo flatpak_build com.rbtswift.pad2psconnect.yml
 
-flatpak build-bundle flatpak_repo release/Pad2PS-Connect-0.1.0-x86_64.flatpak com.rbtswift.pad2psconnect
-echo "Bundle Flatpak: $ROOT/desktop/release/Pad2PS-Connect-0.1.0-x86_64.flatpak"
+mkdir -p release
+rm -f -- "$BUNDLE"
+# O ramo é o argumento posicional final (não existe --branch no build-bundle).
+flatpak build-bundle flatpak_repo "$BUNDLE" com.rbtswift.pad2psconnect stable
+echo "Bundle Flatpak: $ROOT/desktop/$BUNDLE"
