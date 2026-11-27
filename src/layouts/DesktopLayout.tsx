@@ -1,26 +1,34 @@
 import {QrCode, ShieldAlert, SlidersHorizontal, Smartphone, WifiOff} from 'lucide-react';
 import {useState} from 'react';
+import {AppAudioMixerModule} from '../components/AppAudioMixerModule';
 import {AutomationsModule} from '../components/AutomationsModule';
 import {ClipboardModule} from '../components/ClipboardModule';
+import {DeviceFinderModule} from '../components/DeviceFinderModule';
 import {DeviceHeader} from '../components/DeviceHeader';
 import {DeviceSpecsModule} from '../components/DeviceSpecsModule';
 import {FileBrowserModule} from '../components/FileBrowserModule';
 import {FileTransferModule} from '../components/FileTransferModule';
 import {MediaControlModule} from '../components/MediaControlModule';
 import {NotificationsModule} from '../components/NotificationsModule';
+import {PowerSessionModule} from '../components/PowerSessionModule';
 import {PresentationModule} from '../components/PresentationModule';
 import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
+import {RichNotificationsModule} from '../components/RichNotificationsModule';
 import {Sidebar} from '../components/Sidebar';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
+import {TaskManagerModule} from '../components/TaskManagerModule';
 import {TouchpadModule} from '../components/TouchpadModule';
 import {useI18n} from '../i18n';
 import type {
+  AudioStreamInfo,
   AutomationActionKey,
   AutomationRule,
   AutomationTriggerKey,
   Device,
   DeviceSpecs,
   HostMachineInfo,
+  PowerInfo,
+  ProcessSnapshot,
   MediaTrackState,
   NotificationItem,
   PluginId,
@@ -100,6 +108,29 @@ interface DesktopLayoutProps {
   onDownloadRemoteFile: (entry: RemoteFsEntry, fullPath: string) => void;
   onRefreshSpecs: (scope: 'local' | 'remote') => void;
   onNotify: (title: string, detail?: string, tone?: ToastMessage['tone']) => void;
+  localPowerInfo: PowerInfo | null;
+  onLoadProcesses: () => Promise<ProcessSnapshot | null>;
+  onKillProcess: (pid: number, force: boolean) => Promise<{ok: boolean; error?: string}>;
+  onRefreshPowerInfo: () => Promise<PowerInfo | null>;
+  onWakePc: (mac: string, broadcast?: string) => Promise<{ok: boolean; error?: string}>;
+  onSessionAction: (action: string, minutes?: number) => Promise<{ok: boolean; error?: string}>;
+  onTorch: (
+    on: boolean,
+    blink: boolean,
+    durationMs?: number
+  ) => Promise<{ok: boolean; error?: string}>;
+  onFinderAlert: (message: string, durationMs?: number) => Promise<{ok: boolean; error?: string}>;
+  onLoadAudioStreams: () => Promise<{streams: AudioStreamInfo[]; error?: string}>;
+  onSetAudioStream: (
+    index: number,
+    changes: {volume?: number; muted?: boolean}
+  ) => Promise<{ok: boolean; error?: string}>;
+  onRichNotificationAction: (
+    item: NotificationItem,
+    actionIndex: number,
+    replyText?: string
+  ) => Promise<{ok: boolean; error?: string}>;
+  onRichNotificationDismiss: (item: NotificationItem) => Promise<{ok: boolean; error?: string}>;
 }
 
 export function DesktopLayout({
@@ -161,6 +192,18 @@ export function DesktopLayout({
   onDownloadRemoteFile,
   onRefreshSpecs,
   onNotify,
+  localPowerInfo,
+  onLoadProcesses,
+  onKillProcess,
+  onRefreshPowerInfo,
+  onWakePc,
+  onSessionAction,
+  onTorch,
+  onFinderAlert,
+  onLoadAudioStreams,
+  onSetAudioStream,
+  onRichNotificationAction,
+  onRichNotificationDismiss,
 }: DesktopLayoutProps) {
   const {t, fmt} = useI18n();
   const [categoryFilter, setCategoryFilter] = useState<DesktopCategoryFilter>('all');
@@ -175,7 +218,14 @@ export function DesktopLayout({
   ) => {
     if (!enabledPlugins[id]) return false;
     // Oculta módulos exclusivos de computador quando o par conectado for outro celular
-    if (isRemoteMobile && (id === 'touchpad' || id === 'remoteCommands')) {
+    if (
+      isRemoteMobile &&
+      (id === 'touchpad' ||
+        id === 'remoteCommands' ||
+        id === 'taskManager' ||
+        id === 'powerSession' ||
+        id === 'appAudioMixer')
+    ) {
       return false;
     }
     return categoryFilter === 'all' || categoryFilter === category;
@@ -192,7 +242,12 @@ export function DesktopLayout({
     showModule('sms', 'sistema') ||
     showModule('remoteCommands', 'sistema') ||
     showModule('deviceSpecs', 'sistema') ||
-    showModule('automations', 'automacoes');
+    showModule('automations', 'automacoes') ||
+    showModule('taskManager', 'sistema') ||
+    showModule('powerSession', 'sistema') ||
+    showModule('deviceFinder', 'controle') ||
+    showModule('appAudioMixer', 'controle') ||
+    showModule('richNotifications', 'sistema');
 
   const isConnected = selectedDevice?.state === 'connected';
   const showWorkspaceModules = selectedDevice === null || isConnected;
@@ -404,6 +459,54 @@ export function DesktopLayout({
                     connectedDeviceName={isConnected ? deviceName : null}
                     onRefreshSpecs={onRefreshSpecs}
                     onNotify={onNotify}
+                  />
+                )}
+
+                {showModule('taskManager', 'sistema') && (
+                  <TaskManagerModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onLoad={onLoadProcesses}
+                    onKill={onKillProcess}
+                  />
+                )}
+
+                {showModule('powerSession', 'sistema') && (
+                  <PowerSessionModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    localInfo={localPowerInfo}
+                    onRefreshInfo={onRefreshPowerInfo}
+                    onWake={onWakePc}
+                    onSession={onSessionAction}
+                  />
+                )}
+
+                {showModule('deviceFinder', 'controle') && (
+                  <DeviceFinderModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onTorch={onTorch}
+                    onAlert={onFinderAlert}
+                  />
+                )}
+
+                {showModule('appAudioMixer', 'controle') && (
+                  <AppAudioMixerModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onLoad={onLoadAudioStreams}
+                    onSetStream={onSetAudioStream}
+                  />
+                )}
+
+                {showModule('richNotifications', 'sistema') && (
+                  <RichNotificationsModule
+                    notifications={notifications}
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onAction={onRichNotificationAction}
+                    onDismiss={onRichNotificationDismiss}
                   />
                 )}
               </div>

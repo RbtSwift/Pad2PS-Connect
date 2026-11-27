@@ -285,6 +285,9 @@ class LanService extends EventEmitter {
       this.log(`Sessão segura estabelecida com ${decorated.name} (${decorated.ip})`);
       // Estado dos módulos e lista de comandos são autoritativos do backend.
       void session.send({t: 'module:state', modules: this.store.modules}).catch(() => undefined);
+      // MAC/IP/broadcast ficam disponíveis no celular para o Wake-on-LAN mesmo
+      // com este PC suspenso ou desligado.
+      void this.sendPowerInfoTo(session);
       const commands = this.store.commands;
       if (commands.length > 0) {
         void session.send({t: 'commands:list', commands}).catch(() => undefined);
@@ -342,6 +345,11 @@ class LanService extends EventEmitter {
       this.emitEvent({type: 'modules:remote', modules});
     });
 
+    session.on('power:info', ({info, device}) => {
+      if (!info) return;
+      this.emitEvent({type: 'power:info:remote', info, device: this.decorate(device)});
+    });
+
     session.on('clipboard', ({text, id}) => {
       this.gateInbound(session, id, 'clipboard', () => {
         this.host.writeClipboard(text);
@@ -379,10 +387,21 @@ class LanService extends EventEmitter {
       if (state) this.emitEvent({type: 'media:state', state});
     });
 
-    session.on('notification', ({app, sender, message}) => {
+    session.on('notification', (payload) => {
+      const {app, sender, message} = payload;
       if (!this.isModuleEnabled('notifications')) return;
       this.host.notify(app || sender || 'Notificação', message);
-      this.emitEvent({type: 'notification', app, sender, message});
+      this.emitEvent({
+        type: 'notification',
+        app,
+        sender,
+        message,
+        notifId: payload.notifId || '',
+        packageName: payload.package || '',
+        actions: Array.isArray(payload.actions) ? payload.actions : [],
+        canReply: Boolean(payload.canReply),
+        device: this.decorate(payload.device),
+      });
       this.log(`Notificação de ${app || sender}: ${message}`);
     });
 
@@ -999,6 +1018,114 @@ class LanService extends EventEmitter {
           break;
         }
 
+        case 'task:list': {
+          const result = await system.listProcesses();
+          ack.ok = result.ok !== false;
+          ack.result = {
+            platform: result.platform || process.platform,
+            processes: Array.isArray(result.processes) ? result.processes : [],
+            total: Array.isArray(result.processes) ? result.processes.length : 0,
+          };
+          ack.error = ack.ok ? '' : String(result.error || 'task_list_failed');
+          this.emitEvent({type: 'task:list', total: ack.result.total, device: this.decorate(device)});
+          break;
+        }
+
+        case 'task:kill': {
+          const pid = Number(message.pid) || 0;
+          const force = Boolean(message.force);
+          const result = await system.killProcess(pid, force);
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = ack.ok ? '' : String(result.error || 'task_kill_failed');
+          this.emitEvent({type: 'task:kill', pid, force, ok: ack.ok});
+          this.log(
+            `Processo ${pid} ${ack.ok ? 'encerrado' : 'não encerrado'} por ${device.name} (${
+              force ? 'SIGKILL' : 'SIGTERM'
+            })`
+          );
+          break;
+        }
+
+        case 'power:info': {
+          const details = await system.networkDetails();
+          ack.ok = true;
+          ack.result = {...details, deviceName: this.deviceName, capturedAt: new Date().toISOString()};
+          break;
+        }
+
+        case 'power:wol': {
+          const result = await system.sendMagicPacket(message.mac, message.broadcast);
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = ack.ok ? '' : String(result.error || 'wol_failed');
+          this.log(`Magic Packet enviado por ${device.name} → ${message.mac || 'MAC ausente'}`);
+          break;
+        }
+
+        case 'power:session': {
+          const action = String(message.action || '');
+          const minutes = Number(message.minutes) || 0;
+          const result = await system.sessionControl(action, minutes);
+          ack.ok = Boolean(result.ok);
+          ack.result = {...result, minutes};
+          ack.error = ack.ok ? '' : String(result.error || 'session_control_failed');
+          this.emitEvent({type: 'power:session', action, minutes, ok: ack.ok});
+          this.log(`Controle de sessão (${device.name}): ${action}${minutes ? ` em ${minutes} min` : ''}`);
+          break;
+        }
+
+        case 'finder:torch': {
+          ack.ok = false;
+          ack.error = 'torch_requires_camera_device';
+          this.log(`Lanterna remota recusada: este PC não expõe flash de câmera (${device.name})`);
+          break;
+        }
+
+        case 'finder:alert': {
+          const text = String(message.message || 'Alerta remoto do Pad2PS Connect');
+          const played = system.playAlarm(Number(message.durationMs) || 15000);
+          this.host.notify('PAD2PS · Alerta de localização', text);
+          this.emitEvent({
+            type: 'finder:alert',
+            message: text,
+            durationMs: Number(message.durationMs) || 15000,
+            device: this.decorate(device),
+          });
+          ack.ok = true;
+          ack.result = {message: text, sound: Boolean(played.ok), backend: played.backend || ''};
+          this.log(`Alerta de localização de ${device.name}: ${text}`);
+          break;
+        }
+
+        case 'audio:mixer': {
+          const result = await system.audioStreams();
+          ack.ok = result.ok !== false;
+          ack.result = {streams: result.streams || [], backend: result.backend || ''};
+          ack.error = ack.ok ? '' : String(result.error || 'audio_mixer_unavailable');
+          this.emitEvent({type: 'audio:streams', streams: ack.result.streams});
+          break;
+        }
+
+        case 'audio:stream': {
+          const result = await system.setAudioStream(Number(message.index) || 0, {
+            volume: typeof message.volume === 'number' ? message.volume : undefined,
+            muted: typeof message.muted === 'boolean' ? message.muted : undefined,
+          });
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = ack.ok ? '' : String(result.error || 'audio_stream_failed');
+          this.log(`Mixer remoto (${device.name}): fluxo ${message.index} ${ack.ok ? 'ajustado' : ack.error}`);
+          break;
+        }
+
+        case 'rich:action': {
+          ack.ok = false;
+          ack.error = 'rich_action_requires_phone';
+          this.log(`Ação de notificação recusada: este PC não hospeda as notificações (${device.name})`);
+          break;
+        }
+
         default:
           ack.ok = false;
           ack.error = 'unsupported_type';
@@ -1094,6 +1221,65 @@ class LanService extends EventEmitter {
     this.emitEvent({type: 'commands:updated', commands: saved});
     this.log(`Lista de comandos sincronizada: ${saved.length} item(ns)`);
     return saved;
+  }
+
+  /* ---------------- ações de módulos da Fase 2 ---------------- */
+
+  /** Envia o endereço de rede local ao par (Wake-on-LAN). */
+  async sendPowerInfoTo(session) {
+    try {
+      const details = await system.networkDetails();
+      await session.send({t: 'power:info', ...details, deviceName: this.deviceName, capturedAt: new Date().toISOString()});
+    } catch {
+      // Sem interface de rede detectável: o celular ainda pode informar o MAC manualmente.
+    }
+  }
+
+  /** MAC/IP/broadcast deste PC (mostrados na UI e usados no Wake-on-LAN). */
+  async localPowerInfo() {
+    const details = await system.networkDetails();
+    return {...details, deviceName: this.deviceName};
+  }
+
+  /**
+   * Executa uma ação de módulo no dispositivo pareado e devolve o ACK real.
+   * O gate é avaliado nos dois lados: aqui (módulo local) e no par.
+   */
+  async moduleAction({deviceId, type, fields, timeoutMs} = {}) {
+    const moduleId = moduleForType(type);
+    if (!moduleId) throw new Error(`Tipo de ação desconhecido: ${type}`);
+    if (!this.isModuleEnabled(moduleId)) {
+      throw new Error(`Módulo desativado neste dispositivo: ${moduleId}`);
+    }
+    const session = await this.ensureSession(deviceId);
+    const ack = await session.sendAction({
+      type,
+      module: moduleId,
+      fields: fields && typeof fields === 'object' ? fields : {},
+      timeoutMs: Number(timeoutMs) || 15_000,
+    });
+    if (!ack.ok) this.log(`Ação "${type}" recusada pelo par: ${ack.error || 'erro desconhecido'}`);
+    return ack;
+  }
+
+  /** Executa no Android a ação rápida de uma notificação (ou a dispensa nos dois aparelhos). */
+  async sendRichAction({deviceId, notifId, packageName, actionIndex = 0, replyText = ''}) {
+    const ack = await this.moduleAction({
+      deviceId,
+      type: 'rich:action',
+      fields: {
+        notifId: String(notifId || ''),
+        package: String(packageName || ''),
+        actionIndex: Number(actionIndex) || 0,
+        replyText: String(replyText || ''),
+      },
+    });
+    this.log(
+      `Ação de notificação ${actionIndex < 0 ? 'dispensada' : 'executada'} no Android${
+        ack.ok ? '' : ` (${ack.error})`
+      }`
+    );
+    return ack;
   }
 
   /* ---------------- mídia ---------------- */

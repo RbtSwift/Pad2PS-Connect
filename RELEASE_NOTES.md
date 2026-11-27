@@ -1,49 +1,93 @@
-# Pad2PS Connect 1.0.3
+# Pad2PS Connect 1.1.0
 
-Os 11 módulos deixam de ser apenas interface: cada pacote agora carrega `id` e `module`, executa o efeito
-real no aparelho remoto e volta com **ACK** (`ok`, `result`, `error`) para a interface.
+A Fase 2 chega com **cinco módulos opcionais** e o barramento passa a ter **16 módulos** ativáveis
+individualmente em Configurações → Módulos (16/16). Todos usam o mesmo envelope da 1.0.3 (`id` + `module`)
+e respondem com ACK; módulo desativado continua recusando pacotes com `module_disabled`.
 
-## O que passou a funcionar de verdade
+## Novos módulos
 
-- **Ping & alarme:** latência real e alarme audível no PC (WAV por `paplay`/`pw-play`/`aplay`, parando sozinho).
-- **Comandos de terminal:** shell real no Desktop (`/bin/sh -lc`, `cmd /c` no Windows) com código de saída,
-  `stdout` e `stderr` retornando ao celular e aparecendo em toast + logs de rede.
-- **Clipboard:** escrita no clipboard real (`electron.clipboard`, `wl-copy`) com auto-sync a cada 1,5 s.
-- **Arquivos e links:** transferência em stream (32 KiB + SHA-256) para `Downloads/Pad2PS Connect` e abertura de
-  URLs no navegador padrão (`shell.openExternal` / `Intent.ACTION_VIEW`).
-- **Mídia:** MPRIS via `playerctl` (play/pause/next/prev/seek/volume/mute) e `AudioManager.dispatchMediaKeyEvent` no Android.
-- **Notificações e chamadas:** notificação nativa no PC com o texto do Android e pausa automática da mídia ao tocar chamada.
-- **SMS:** envio real pelo `SmsManager` no Android (permissão `SEND_SMS`, com erro explícito quando negada).
-- **Ficha técnica:** dados reais de bateria, CPU, RAM, GPU, disco e IP dos dois lados.
-- **Entrada remota:** `ydotool`/`wtype` no Wayland, `xdotool` no X11 e SendKeys no Windows.
-- **Automações:** regras avaliadas no processo principal (chamada recebida, bateria < 15%, sessão conectada, arquivo recebido).
-- **Gerenciamento de módulos:** estado persistido no backend e gate real — pacote de módulo desativado é recusado
-  com `module_disabled` nos dois sentidos.
+- **Gerenciador de Tarefas & Processos (`taskManager`)** — `ps` no Linux e `Win32_PerfFormattedData_PerfProc_Process`
+  no Windows entregam PID, nome, CPU (%) e RAM (MB) reais. A interface filtra por nome, ordena por CPU/RAM e
+  encerra o processo com `SIGTERM`, ou com `SIGKILL` / `taskkill /F` na opção forçada, sempre com confirmação.
+- **Energia & Sessão / Wake-on-LAN (`powerSession`)** — o Desktop envia `power:info` logo após o `ready`, então o
+  celular guarda MAC, IP e broadcast sozinho. O Magic Packet (UDP 9) acorda o PC suspenso ou desligado, e os botões
+  Bloquear, Suspender, Reiniciar e Desligar usam `loginctl`/`systemctl` (Linux) ou `rundll32`/`shutdown` (Windows),
+  com timer de 15/30/60 minutos e cancelamento.
+- **Localizador Bidirecional & Lanterna (`deviceFinder`)** — flash da câmera no Android via `CameraManager`
+  (`setTorchMode`) com modo piscante, alerta em tela cheia com mensagem personalizada sobre a tela de bloqueio
+  (dispara o alarme no volume máximo) e alerta visual/sonoro no PC.
+- **Mixer de Áudio por Aplicativo (`appAudioMixer`)** — lista os `sink-inputs` do PipeWire/PulseAudio com nome,
+  volume e mudo, e ajusta cada aplicativo separadamente (`set-sink-input-volume` / `set-sink-input-mute`).
+- **Notificações com Ações Rápidas (`richNotifications`)** — o `NotificationListenerService` agora publica a chave
+  da notificação, o pacote, os títulos das `Notification.Action` e `canReply`. Responder (`RemoteInput`), Marcar
+  como lida e Dispensar executam o `PendingIntent` no celular; dispensar remove a notificação nos dois aparelhos.
 
-## Correções de barramento
+## Interface
 
-- TCP passa a usar a mesma porta **1716** do UDP de descoberta também no Android (antes 1717).
-- `input`, `shortcut`, `media`, `command`, `sms` e `slide` eram registrados como "disponível apenas no Desktop"
-  e descartados no Android; agora são roteados para o motor nativo com ACK.
-- Ações não suportadas numa plataforma respondem erro explícito (`commands_not_supported_on_android`,
-  `sms_requires_phone`, `input_not_supported_on_android`) em vez de silêncio.
+- Grade e configurações passam a listar 16 módulos, com os novos cards no tema escuro/magenta do Connect.
+- Strings completas em **Português (BR)** e **Inglês (US)**.
+- Resultados reais na tela: lista de processos, endereço de rede, estados da lanterna, volumes por aplicativo e
+  botões de ação das notificações.
 
-## Testes
+## Protocolo (TCP 1716)
 
-`node scripts/test-lan-modules.mjs` sobe dois serviços reais, pareia por SAS e valida os 11 módulos (24 verificações).
+Novos quadros: `task:list`, `task:kill`, `power:info`, `power:wol`, `power:session`, `finder:torch`, `finder:alert`,
+`audio:mixer`, `audio:stream`, `rich:action`. O payload completo de cada um está em
+`docs/ARQUITETURA_E_MANUTENCAO.md`.
+
+Limites por plataforma são explícitos no ACK: Android devolve `requires_desktop` para processos, sessão e mixer;
+o PC devolve `torch_requires_camera_device`, `rich_action_requires_phone` e `sms_requires_phone`.
+
+## Testes e build
+
+- `node scripts/test-lan-modules.mjs` — dois serviços reais, pareamento SAS e **36/36 verificações**, incluindo os
+  cinco módulos novos e o gate de módulos da Fase 2.
+- `npm run lint` (tsc), `npm run build`, APK/AAB assinados com `CN=Pad2PS Admin` (`versionCode 5`) e pacotes
+  Desktop Linux regenerados.
 
 ---
 
-# Pad2PS Connect 1.0.3 (English)
+# Pad2PS Connect 1.1.0 (English)
 
-All 11 modules now act on the remote device instead of only changing the UI: every packet carries `id` and
-`module`, the peer executes the real effect and answers with an **ACK** (`ok`, `result`, `error`).
+Phase 2 ships **five optional modules**, bringing the bus to **16 individually toggleable modules**
+(Settings → Modules, 16/16). They reuse the 1.0.3 envelope (`id` + `module`) and always answer with an ACK;
+disabled modules still refuse packets with `module_disabled`.
 
-Highlights: audible PC alarm, real shell execution with stdout/stderr, real clipboard sync, streamed file
-transfers to Downloads, MPRIS playback control, Android notifications mirrored as native desktop notifications
-with media pause on incoming calls, real SMS sending with permission status, real hardware specs, remote input
-(ydotool/wtype/xdotool/SendKeys), context automations executed natively and a hard module gate that refuses
-packets of disabled modules with `module_disabled`.
+## New modules
 
-Android now uses TCP **1716** as well, and previously dropped action frames are routed to the native engine with
-ACKs instead of being logged as "desktop only".
+- **Task & Process Manager (`taskManager`)** — real processes with PID, name, CPU (%) and RAM (MB) from `ps`
+  on Linux and `Win32_PerfFormattedData_PerfProc_Process` on Windows. Filter by name, sort by CPU or memory and
+  terminate with `SIGTERM` or force with `SIGKILL` / `taskkill /F`, always behind a confirmation.
+- **Power & Session / Wake-on-LAN (`powerSession`)** — the desktop sends `power:info` right after `ready`, so the
+  phone stores MAC, IP and broadcast automatically. The UDP 9 Magic Packet wakes a suspended or powered-off PC,
+  and Lock, Suspend, Restart and Shut Down use `loginctl`/`systemctl` (Linux) or `rundll32`/`shutdown` (Windows),
+  plus a 15/30/60-minute shutdown timer with cancellation.
+- **Device Finder & Torch (`deviceFinder`)** — Android camera flash through `CameraManager` (`setTorchMode`) with a
+  blinking mode, a fullscreen alert with a custom message above the lock screen (rings at maximum volume) and a
+  visual/audible alert on the PC.
+- **Per-App Audio Mixer (`appAudioMixer`)** — lists PipeWire/PulseAudio sink inputs with app name, volume and mute,
+  adjusting each application independently (`set-sink-input-volume` / `set-sink-input-mute`).
+- **Notifications with Quick Actions (`richNotifications`)** — the `NotificationListenerService` now publishes the
+  notification key, package, `Notification.Action` titles and `canReply`. Reply (`RemoteInput`), mark as read and
+  dismiss execute the `PendingIntent` on the phone; dismissing removes the notification on both devices.
+
+## Interface
+
+- Module grid and settings list all 16 modules, with the new cards in the Connect dark/magenta theme.
+- Complete **Portuguese (BR)** and **English (US)** strings.
+- Real results on screen: process list, network address, torch state, per-app volumes and notification action buttons.
+
+## Protocol (TCP 1716)
+
+New frames: `task:list`, `task:kill`, `power:info`, `power:wol`, `power:session`, `finder:torch`, `finder:alert`,
+`audio:mixer`, `audio:stream`, `rich:action`. Full payloads are documented in `docs/ARQUITETURA_E_MANUTENCAO.md`.
+
+Platform gaps are explicit in the ACK: Android returns `requires_desktop` for processes, session control and the
+mixer; the PC returns `torch_requires_camera_device`, `rich_action_requires_phone` and `sms_requires_phone`.
+
+## Tests and build
+
+- `node scripts/test-lan-modules.mjs` — two real services, SAS pairing and **36/36 checks**, including all five new
+  modules and the Phase 2 module gate.
+- `npm run lint` (tsc), `npm run build`, APK/AAB signed with `CN=Pad2PS Admin` (`versionCode 5`) and regenerated
+  Linux desktop packages.

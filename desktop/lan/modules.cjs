@@ -8,7 +8,7 @@
  * em vez de executados silenciosamente.
  */
 
-/** Os 11 módulos funcionais do produto. */
+/** Os 16 módulos funcionais do produto (11 base + 5 opcionais da Fase 2). */
 const MODULE_IDS = [
   'findDevice',
   'commands',
@@ -21,6 +21,11 @@ const MODULE_IDS = [
   'input',
   'automations',
   'moduleManager',
+  'taskManager',
+  'powerSession',
+  'deviceFinder',
+  'appAudioMixer',
+  'richNotifications',
 ];
 
 const DEFAULT_MODULES = {
@@ -35,6 +40,11 @@ const DEFAULT_MODULES = {
   input: true,
   automations: true,
   moduleManager: true,
+  taskManager: true,
+  powerSession: true,
+  deviceFinder: true,
+  appAudioMixer: true,
+  richNotifications: true,
 };
 
 /** Tipo de quadro do protocolo -> módulo responsável. */
@@ -74,10 +84,42 @@ const TYPE_TO_MODULE = {
 
   'module:state': 'moduleManager',
   'module:get': 'moduleManager',
+
+  'task:list': 'taskManager',
+  'task:kill': 'taskManager',
+
+  'power:info': 'powerSession',
+  'power:wol': 'powerSession',
+  'power:session': 'powerSession',
+
+  'finder:torch': 'deviceFinder',
+  'finder:alert': 'deviceFinder',
+
+  'audio:mixer': 'appAudioMixer',
+  'audio:stream': 'appAudioMixer',
+
+  'rich:action': 'richNotifications',
 };
 
 /** Tipos que carregam ação executável no par remoto (roteados com ACK). */
-const ACTION_TYPES = new Set(['command', 'media', 'input', 'shortcut', 'slide', 'sms']);
+const ACTION_TYPES = new Set([
+  'command',
+  'media',
+  'input',
+  'shortcut',
+  'slide',
+  'sms',
+  'task:list',
+  'task:kill',
+  'power:info',
+  'power:wol',
+  'power:session',
+  'finder:torch',
+  'finder:alert',
+  'audio:mixer',
+  'audio:stream',
+  'rich:action',
+]);
 
 /** Rótulos exibidos na UI e nos logs de diagnóstico. */
 const MODULE_LABELS = {
@@ -92,6 +134,31 @@ const MODULE_LABELS = {
   input: 'Entrada Remota',
   automations: 'Automações por Contexto',
   moduleManager: 'Gerenciamento de Módulos',
+  taskManager: 'Gerenciador de Tarefas & Processos',
+  powerSession: 'Energia & Sessão (Wake-on-LAN)',
+  deviceFinder: 'Localizador & Lanterna',
+  appAudioMixer: 'Mixer de Áudio por Aplicativo',
+  richNotifications: 'Notificações com Ações Rápidas',
+};
+
+/** Categoria de cada módulo na grade da interface. */
+const MODULE_CATEGORIES = {
+  findDevice: 'controle',
+  commands: 'sistema',
+  clipboard: 'transferencia',
+  files: 'transferencia',
+  media: 'controle',
+  notifications: 'sistema',
+  sms: 'sistema',
+  specs: 'sistema',
+  input: 'controle',
+  automations: 'automacoes',
+  moduleManager: 'sistema',
+  taskManager: 'sistema',
+  powerSession: 'sistema',
+  deviceFinder: 'controle',
+  appAudioMixer: 'controle',
+  richNotifications: 'sistema',
 };
 
 function normalizeModules(raw) {
@@ -111,6 +178,7 @@ module.exports = {
   MODULE_IDS,
   DEFAULT_MODULES,
   MODULE_LABELS,
+  MODULE_CATEGORIES,
   TYPE_TO_MODULE,
   ACTION_TYPES,
   normalizeModules,

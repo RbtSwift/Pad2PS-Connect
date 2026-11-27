@@ -263,6 +263,293 @@ async function sendShortcut(action) {
   return {ok: false, error: 'plataforma_nao_suportada'};
 }
 
+/* ---------------- processos (gerenciador de tarefas) ---------------- */
+
+/** Lista processos reais com PID, nome, CPU (%) e RAM (MB). */
+async function listProcesses() {
+  if (IS_WIN) {
+    const script =
+      "Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object {$_.Name -ne '_Total' -and $_.Name -ne 'Idle'} | Sort-Object PercentProcessorTime -Descending | Select-Object -First 200 IDProcess,Name,PercentProcessorTime,WorkingSet | ConvertTo-Json -Compress";
+    const result = await run('powershell', ['-NoProfile', '-Command', script], 12000);
+    if (!result.ok) return {ok: false, error: result.stderr || 'powershell_falhou', processes: []};
+    try {
+      const parsed = JSON.parse(String(result.stdout || '[]').trim() || '[]');
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      const processes = entries
+        .map((item) => ({
+          pid: Number(item.IDProcess) || 0,
+          name: String(item.Name || '').replace(/#\d+$/, ''),
+          cpu: Math.round(Number(item.PercentProcessorTime) || 0),
+          mem: Math.round((Number(item.WorkingSet) || 0) / (1024 * 1024)),
+        }))
+        .filter((item) => item.pid > 0 && item.name);
+      return {ok: true, platform: 'windows', processes};
+    } catch (error) {
+      return {ok: false, error: error.message, processes: []};
+    }
+  }
+
+  if (!IS_LINUX) return {ok: false, error: 'plataforma_nao_suportada', processes: []};
+  const result = await run('ps', ['-eo', 'pid=,pcpu=,rss=,comm='], 8000);
+  if (!result.ok) return {ok: false, error: result.stderr || 'ps_falhou', processes: []};
+  const processes = [];
+  String(result.stdout || '')
+    .split('\n')
+    .forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const match = trimmed.match(/^(\d+)\s+([\d.,]+)\s+(\d+)\s+(.+)$/);
+      if (!match) return;
+      processes.push({
+        pid: Number(match[1]),
+        cpu: Math.round(Number(String(match[2]).replace(',', '.')) || 0),
+        mem: Math.round((Number(match[3]) || 0) / 1024),
+        name: match[4].trim(),
+      });
+    });
+  processes.sort((a, b) => b.cpu - a.cpu || b.mem - a.mem);
+  return {ok: true, platform: 'linux', processes: processes.slice(0, 250)};
+}
+
+/** Encerra um processo: SIGTERM (padrão) ou SIGKILL/taskkill /F (forçado). */
+async function killProcess(pid, force = false) {
+  const target = Number(pid) || 0;
+  if (target <= 1) return {ok: false, error: 'pid_invalido'};
+  if (DRY_RUN) return {ok: true, pid: target, signal: force ? 'SIGKILL' : 'SIGTERM', backend: 'dry-run'};
+  if (IS_WIN) {
+    const args = ['/PID', String(target)];
+    if (force) args.push('/F');
+    const result = await run('taskkill', args, 8000);
+    return {ok: result.ok, pid: target, signal: force ? 'taskkill /F' : 'taskkill', stderr: result.stderr};
+  }
+  try {
+    process.kill(target, force ? 'SIGKILL' : 'SIGTERM');
+    return {ok: true, pid: target, signal: force ? 'SIGKILL' : 'SIGTERM'};
+  } catch (error) {
+    return {ok: false, pid: target, error: error.code === 'EPERM' ? 'sem_permissao' : error.message};
+  }
+}
+
+/* ---------------- rede / Wake-on-LAN ---------------- */
+
+const VIRTUAL_IFACE = /^(docker|veth|virbr|br-|vmnet|vboxnet|tun|tap|zt|tailscale|wg|lo)/i;
+const WIFI_IFACE = /^(wl|wlan|wlp|wlo|ath|ra|wifi)/i;
+
+function ipv4ToInt(address) {
+  const parts = String(address || '').split('.').map((value) => Number(value) || 0);
+  if (parts.length !== 4) return 0;
+  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
+}
+
+function intToIpv4(value) {
+  return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.');
+}
+
+function readMac(name) {
+  if (IS_LINUX) {
+    try {
+      const mac = fs.readFileSync(`/sys/class/net/${name}/address`, 'utf8').trim();
+      return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac) && mac !== '00:00:00:00:00:00' ? mac.toUpperCase() : '';
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+/** MAC, IP e broadcast da interface ativa (usados no Wake-on-LAN). */
+async function networkDetails() {
+  const candidates = [];
+  const interfaces = os.networkInterfaces();
+  Object.entries(interfaces).forEach(([name, entries]) => {
+    (entries || []).forEach((entry) => {
+      if (!entry || entry.family !== 'IPv4' || entry.internal) return;
+      if (VIRTUAL_IFACE.test(name) || String(entry.address).startsWith('169.254.')) return;
+      const mask = ipv4ToInt(entry.netmask || '255.255.255.0');
+      const broadcast = intToIpv4((ipv4ToInt(entry.address) | (~mask & 0xffffffff)) >>> 0);
+      candidates.push({
+        interface: name,
+        address: entry.address,
+        netmask: entry.netmask || '',
+        broadcast,
+        mac: readMac(name),
+        wifi: WIFI_IFACE.test(name),
+      });
+    });
+  });
+  const chosen = candidates.find((item) => item.wifi && item.mac) || candidates.find((item) => item.mac) || candidates[0] || null;
+  let mac = chosen ? chosen.mac : '';
+  if (!mac && IS_WIN) {
+    const result = await run('getmac', ['/fo', 'csv', '/nh'], 6000);
+    const match = String(result.stdout || '').match(/([0-9A-F]{2}-){5}[0-9A-F]{2}/i);
+    if (match) mac = match[0].replace(/-/g, ':').toUpperCase();
+  }
+  return {
+    ok: Boolean(chosen),
+    hostname: os.hostname(),
+    platform: process.platform,
+    interface: chosen ? chosen.interface : '',
+    address: chosen ? chosen.address : '',
+    netmask: chosen ? chosen.netmask : '',
+    broadcast: chosen ? chosen.broadcast : '255.255.255.255',
+    mac,
+  };
+}
+
+/** Envia um Magic Packet UDP (porta 9) para ligar o PC suspenso/desligado. */
+async function sendMagicPacket(mac, broadcast) {
+  const normalized = String(mac || '').replace(/[^0-9a-f]/gi, '');
+  if (!/^[0-9a-f]{12}$/i.test(normalized)) return {ok: false, error: 'mac_invalido'};
+  const macBytes = Buffer.from(normalized, 'hex');
+  const packet = Buffer.concat([Buffer.alloc(6, 0xff), ...Array.from({length: 16}, () => macBytes)]);
+  const target = String(broadcast || '255.255.255.255');
+  if (DRY_RUN) return {ok: true, backend: 'dry-run', mac: normalized.toUpperCase(), broadcast: target};
+  return new Promise((resolve) => {
+    const dgram = require('dgram');
+    const socket = dgram.createSocket('udp4');
+    const finish = (payload) => {
+      try {
+        socket.close();
+      } catch {
+        // ignore
+      }
+      resolve(payload);
+    };
+    socket.once('error', (error) => finish({ok: false, error: error.message}));
+    try {
+      socket.bind(() => {
+        socket.setBroadcast(true);
+        socket.send(packet, 9, target, (error) => {
+          if (error) finish({ok: false, error: error.message});
+          else finish({ok: true, mac: normalized.toUpperCase(), broadcast: target, port: 9});
+        });
+      });
+    } catch (error) {
+      finish({ok: false, error: error.message});
+    }
+  });
+}
+
+/* ---------------- sessão do PC (bloquear, suspender, desligar) ---------------- */
+
+/** Executa o controle de sessão do PC. `minutes` agenda um desligamento. */
+async function sessionControl(action, minutes = 0) {
+  const normalized = String(action || '').toLowerCase();
+  if (normalized === 'timer') {
+    const delay = Math.max(1, Math.min(1440, Math.round(Number(minutes) || 15)));
+    if (IS_WIN) {
+      const result = await run('shutdown', ['/s', '/t', String(delay * 60)], 6000);
+      return {...result, action: 'timer', minutes: delay};
+    }
+    if (!IS_LINUX) return {ok: false, error: 'plataforma_nao_suportada'};
+    const result = await run('shutdown', ['-h', `+${delay}`], 6000);
+    return {...result, action: 'timer', minutes: delay};
+  }
+  if (normalized === 'cancel-timer' || normalized === 'cancel') {
+    const result = IS_WIN
+      ? await run('shutdown', ['/a'], 6000)
+      : IS_LINUX
+      ? await run('shutdown', ['-c'], 6000)
+      : {ok: false, error: 'plataforma_nao_suportada'};
+    return {...result, action: 'cancel-timer'};
+  }
+  if (normalized === 'lock') {
+    const result = IS_WIN
+      ? await run('rundll32.exe', ['user32.dll,LockWorkStation'], 6000)
+      : IS_LINUX
+      ? await run('loginctl', ['lock-session'], 6000)
+      : {ok: false, error: 'plataforma_nao_suportada'};
+    return {...result, action: 'lock'};
+  }
+  if (normalized === 'suspend') {
+    const result = IS_WIN
+      ? await run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], 6000)
+      : IS_LINUX
+      ? await run('systemctl', ['suspend'], 6000)
+      : {ok: false, error: 'plataforma_nao_suportada'};
+    return {...result, action: 'suspend'};
+  }
+  if (normalized === 'reboot') {
+    const result = IS_WIN
+      ? await run('shutdown', ['/r', '/t', '0'], 6000)
+      : IS_LINUX
+      ? await run('systemctl', ['reboot'], 6000)
+      : {ok: false, error: 'plataforma_nao_suportada'};
+    return {...result, action: 'reboot'};
+  }
+  if (normalized === 'shutdown' || normalized === 'poweroff') {
+    const result = IS_WIN
+      ? await run('shutdown', ['/s', '/t', '0'], 6000)
+      : IS_LINUX
+      ? await run('systemctl', ['poweroff'], 6000)
+      : {ok: false, error: 'plataforma_nao_suportada'};
+    return {...result, action: 'shutdown'};
+  }
+  return {ok: false, error: `acao_desconhecida:${action}`};
+}
+
+/* ---------------- mixer de áudio por aplicativo ---------------- */
+
+/** Converte a saída de `pactl list sink-inputs` em fluxos por aplicativo. */
+function parseSinkInputs(text) {
+  const streams = [];
+  let current = null;
+  String(text || '')
+    .split('\n')
+    .forEach((line) => {
+      const header = line.match(/^Sink Input #(\d+)/);
+      if (header) {
+        if (current) streams.push(current);
+        current = {index: Number(header[1]), app: '', media: '', volume: 0, muted: false, sink: ''};
+        return;
+      }
+      if (!current) return;
+      const app = line.match(/application\.name = "(.*)"/);
+      if (app) current.app = app[1];
+      const media = line.match(/media\.name = "(.*)"/);
+      if (media) current.media = media[1];
+      const volume = line.match(/Volume:.*?(\d+)%/);
+      if (volume && !current.volume) current.volume = Number(volume[1]);
+      const mute = line.match(/Mute: (yes|no)/);
+      if (mute) current.muted = mute[1] === 'yes';
+      const sink = line.match(/Sink: (\d+)/);
+      if (sink) current.sink = sink[1];
+    });
+  if (current) streams.push(current);
+  return streams.filter((stream) => stream.index > 0);
+}
+
+/** Lista os fluxos de reprodução ativos por aplicativo (PipeWire/PulseAudio). */
+async function audioStreams() {
+  if (IS_WIN) return {ok: false, error: 'windows_audio_sessions_indisponivel', streams: []};
+  if (!IS_LINUX) return {ok: false, error: 'plataforma_nao_suportada', streams: []};
+  if (!hasCommand('pactl')) return {ok: false, error: 'pactl_ausente', streams: []};
+  const result = await run('pactl', ['list', 'sink-inputs'], 6000);
+  if (!result.ok) return {ok: false, error: result.stderr || 'pactl_falhou', streams: []};
+  return {ok: true, backend: 'pactl', streams: parseSinkInputs(result.stdout)};
+}
+
+/** Ajusta volume/mudo de um fluxo específico sem afetar os demais aplicativos. */
+async function setAudioStream(index, {volume, muted} = {}) {
+  const target = Number(index) || 0;
+  if (target <= 0) return {ok: false, error: 'fluxo_invalido'};
+  if (IS_WIN) return {ok: false, error: 'windows_audio_sessions_indisponivel'};
+  if (!hasCommand('pactl')) return {ok: false, error: 'pactl_ausente'};
+  const applied = [];
+  if (typeof volume === 'number' && Number.isFinite(volume)) {
+    const percent = Math.max(0, Math.min(150, Math.round(volume)));
+    const result = await run('pactl', ['set-sink-input-volume', String(target), `${percent}%`], 4000);
+    applied.push({volume: percent, ok: result.ok, error: result.stderr});
+  }
+  if (typeof muted === 'boolean') {
+    const result = await run('pactl', ['set-sink-input-mute', String(target), muted ? '1' : '0'], 4000);
+    applied.push({muted, ok: result.ok, error: result.stderr});
+  }
+  if (applied.length === 0) return {ok: false, error: 'nada_a_aplicar'};
+  const failed = applied.find((entry) => !entry.ok);
+  return {ok: !failed, index: target, applied, error: failed ? failed.error || 'falha_ao_aplicar' : ''};
+}
+
 /* ---------------- alarme audível ---------------- */
 
 let alarmProcess = null;
@@ -345,6 +632,13 @@ function stopAlarm() {
 }
 
 module.exports = {
+  listProcesses,
+  killProcess,
+  networkDetails,
+  sendMagicPacket,
+  sessionControl,
+  audioStreams,
+  setAudioStream,
   runCommand,
   mediaState,
   mediaControl,

@@ -60,6 +60,41 @@ export interface BridgeSpecs {
   };
 }
 
+export interface BridgeProcess {
+  pid: number;
+  name: string;
+  cpu: number;
+  mem: number;
+}
+
+export interface BridgePowerInfo {
+  ok?: boolean;
+  mac: string;
+  address: string;
+  broadcast: string;
+  hostname: string;
+  interface?: string;
+  platform?: string;
+  deviceName?: string;
+}
+
+export interface BridgeAudioStream {
+  index: number;
+  app: string;
+  media: string;
+  volume: number;
+  muted: boolean;
+  sink?: string;
+}
+
+export interface BridgeAck {
+  ok: boolean;
+  module?: string;
+  action?: string;
+  result?: unknown;
+  error?: string;
+}
+
 export interface BridgeMediaState {
   status: string;
   playing?: boolean;
@@ -122,7 +157,22 @@ export type BridgeEvent =
     }
   | {type: 'file:received'; name: string; path: string; size: number}
   | {type: 'clipboard'; text: string; deviceId?: string}
-  | {type: 'notification'; app: string; sender: string; message: string}
+  | {
+      type: 'notification';
+      app: string;
+      sender: string;
+      message: string;
+      notifId?: string;
+      package?: string;
+      canReply?: boolean;
+      actions?: Array<{index: number; title: string}>;
+    }
+  | {type: 'power:info:remote'; info: BridgePowerInfo; device?: BridgeDevice}
+  | {type: 'task:list'; total: number}
+  | {type: 'task:kill'; pid: number; force: boolean; ok: boolean}
+  | {type: 'power:session'; action: string; minutes?: number; ok: boolean}
+  | {type: 'finder:alert'; message: string; device?: BridgeDevice}
+  | {type: 'audio:streams'; streams: BridgeAudioStream[]}
   | {type: 'call'; state: 'ringing' | 'active' | 'idle'; number: string}
   | {type: 'url'; url: string; deviceId?: string}
   | {type: 'alarm'; device?: BridgeDevice; durationMs?: number}
@@ -201,7 +251,7 @@ export interface LanBridge {
     kind: 'clipboard' | 'url' | 'input' | 'command' | 'media' | 'shortcut' | 'slide' | 'sms' | 'filedownload';
     text?: string;
     value?: number;
-  }): Promise<{ok: boolean; module?: string; result?: unknown; error?: string}>;
+  }): Promise<BridgeAck>;
   /** Estado autoritativo dos módulos no backend (Desktop/Android). */
   getModules?(): Promise<Record<string, boolean> | {modules: Record<string, boolean>}>;
   setModules?(opts: {modules: Record<string, boolean>}): Promise<Record<string, boolean>>;
@@ -210,6 +260,24 @@ export interface LanBridge {
   getCommands?(): Promise<unknown[]>;
   setCommands?(opts: {commands: unknown[]}): Promise<unknown[]>;
   mediaState?(): Promise<BridgeMediaState>;
+  /** Ações dos módulos opcionais da Fase 2 (processos, energia, lanterna, mixer). */
+  moduleAction?(opts: {
+    deviceId: string;
+    actionType: string;
+    fields?: Record<string, unknown>;
+    timeoutMs?: number;
+  }): Promise<BridgeAck>;
+  localPowerInfo?(): Promise<BridgePowerInfo>;
+  sendRichAction?(opts: {
+    deviceId: string;
+    notifId: string;
+    packageName?: string;
+    actionIndex?: number;
+    replyText?: string;
+  }): Promise<BridgeAck>;
+  /** Android: Magic Packet direto (funciona com o PC desligado). */
+  wakeOnLan?(opts: {mac: string; broadcast?: string}): Promise<BridgeAck>;
+  powerInfo?(): Promise<BridgePowerInfo>;
   getLocalSpecs(): Promise<BridgeSpecs>;
   requestRemoteSpecs(opts: {deviceId: string}): Promise<BridgeSpecs | null>;
   startClipboardSync(opts: {enabled: boolean}): Promise<void>;

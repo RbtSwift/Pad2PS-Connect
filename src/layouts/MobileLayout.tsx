@@ -11,8 +11,10 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import {AppAudioMixerModule} from '../components/AppAudioMixerModule';
 import {AutomationsModule} from '../components/AutomationsModule';
 import {ClipboardModule} from '../components/ClipboardModule';
+import {DeviceFinderModule} from '../components/DeviceFinderModule';
 import {DeviceHeader} from '../components/DeviceHeader';
 import {DeviceSpecsModule} from '../components/DeviceSpecsModule';
 import {FileBrowserModule} from '../components/FileBrowserModule';
@@ -21,18 +23,24 @@ import {MediaControlModule} from '../components/MediaControlModule';
 import {MobileNav} from '../components/MobileNav';
 import {NotificationsModule} from '../components/NotificationsModule';
 import {Pad2PSConnectLogo} from '../components/Pad2PSConnectLogo';
+import {PowerSessionModule} from '../components/PowerSessionModule';
 import {PresentationModule} from '../components/PresentationModule';
 import {RemoteCommandsModule} from '../components/RemoteCommandsModule';
+import {RichNotificationsModule} from '../components/RichNotificationsModule';
 import {SmsMessagesModule} from '../components/SmsMessagesModule';
+import {TaskManagerModule} from '../components/TaskManagerModule';
 import {TouchpadModule} from '../components/TouchpadModule';
 import {useI18n} from '../i18n';
 import type {
+  AudioStreamInfo,
   AutomationActionKey,
   AutomationRule,
   AutomationTriggerKey,
   Device,
   DeviceSpecs,
   HostMachineInfo,
+  PowerInfo,
+  ProcessSnapshot,
   MediaTrackState,
   MobileTab,
   NotificationItem,
@@ -108,6 +116,29 @@ interface MobileLayoutProps {
   onDownloadRemoteFile: (entry: RemoteFsEntry, fullPath: string) => void;
   onRefreshSpecs: (scope: 'local' | 'remote') => void;
   onNotify: (title: string, detail?: string, tone?: ToastMessage['tone']) => void;
+  localPowerInfo: PowerInfo | null;
+  onLoadProcesses: () => Promise<ProcessSnapshot | null>;
+  onKillProcess: (pid: number, force: boolean) => Promise<{ok: boolean; error?: string}>;
+  onRefreshPowerInfo: () => Promise<PowerInfo | null>;
+  onWakePc: (mac: string, broadcast?: string) => Promise<{ok: boolean; error?: string}>;
+  onSessionAction: (action: string, minutes?: number) => Promise<{ok: boolean; error?: string}>;
+  onTorch: (
+    on: boolean,
+    blink: boolean,
+    durationMs?: number
+  ) => Promise<{ok: boolean; error?: string}>;
+  onFinderAlert: (message: string, durationMs?: number) => Promise<{ok: boolean; error?: string}>;
+  onLoadAudioStreams: () => Promise<{streams: AudioStreamInfo[]; error?: string}>;
+  onSetAudioStream: (
+    index: number,
+    changes: {volume?: number; muted?: boolean}
+  ) => Promise<{ok: boolean; error?: string}>;
+  onRichNotificationAction: (
+    item: NotificationItem,
+    actionIndex: number,
+    replyText?: string
+  ) => Promise<{ok: boolean; error?: string}>;
+  onRichNotificationDismiss: (item: NotificationItem) => Promise<{ok: boolean; error?: string}>;
 }
 
 function getDeviceIcon(device: Device) {
@@ -178,6 +209,18 @@ export function MobileLayout({
   onDownloadRemoteFile,
   onRefreshSpecs,
   onNotify,
+  localPowerInfo,
+  onLoadProcesses,
+  onKillProcess,
+  onRefreshPowerInfo,
+  onWakePc,
+  onSessionAction,
+  onTorch,
+  onFinderAlert,
+  onLoadAudioStreams,
+  onSetAudioStream,
+  onRichNotificationAction,
+  onRichNotificationDismiss,
 }: MobileLayoutProps) {
   const {locale, setLocale, t} = useI18n();
   const activePluginsCount = Object.values(enabledPlugins).filter(Boolean).length;
@@ -458,6 +501,32 @@ export function MobileLayout({
                 {enabledPlugins.presentation && (
                   <PresentationModule onSlideChange={onSlideChange} />
                 )}
+                {!isRemoteMobile && enabledPlugins.taskManager && (
+                  <TaskManagerModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onLoad={onLoadProcesses}
+                    onKill={onKillProcess}
+                  />
+                )}
+                {!isRemoteMobile && enabledPlugins.powerSession && (
+                  <PowerSessionModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    localInfo={localPowerInfo}
+                    onRefreshInfo={onRefreshPowerInfo}
+                    onWake={onWakePc}
+                    onSession={onSessionAction}
+                  />
+                )}
+                {!isRemoteMobile && enabledPlugins.appAudioMixer && (
+                  <AppAudioMixerModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onLoad={onLoadAudioStreams}
+                    onSetStream={onSetAudioStream}
+                  />
+                )}
               </>
             )}
           </>
@@ -546,6 +615,23 @@ export function MobileLayout({
                     connectedDeviceName={isConnected ? deviceName : null}
                     onRefreshSpecs={onRefreshSpecs}
                     onNotify={onNotify}
+                  />
+                )}
+                {enabledPlugins.deviceFinder && (
+                  <DeviceFinderModule
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onTorch={onTorch}
+                    onAlert={onFinderAlert}
+                  />
+                )}
+                {enabledPlugins.richNotifications && (
+                  <RichNotificationsModule
+                    notifications={notifications}
+                    deviceName={deviceName}
+                    isConnected={isConnected}
+                    onAction={onRichNotificationAction}
+                    onDismiss={onRichNotificationDismiss}
                   />
                 )}
               </>

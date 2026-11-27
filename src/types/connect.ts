@@ -63,7 +63,12 @@ export type PluginId =
   | 'presentation'
   | 'fileBrowser'
   | 'automations'
-  | 'deviceSpecs';
+  | 'deviceSpecs'
+  | 'taskManager'
+  | 'powerSession'
+  | 'deviceFinder'
+  | 'appAudioMixer'
+  | 'richNotifications';
 
 export interface PluginDefinition {
   id: PluginId;
@@ -95,6 +100,55 @@ export interface NotificationItem {
   message: string;
   time: string;
   repliedText?: string;
+  /** Chave da notificação no Android (permite executar ações remotas). */
+  notifId?: string;
+  packageName?: string;
+  /** Ações rápidas publicadas pelo aplicativo de origem. */
+  actions?: NotificationAction[];
+  canReply?: boolean;
+  deviceId?: string;
+}
+
+/** Ação rápida de uma notificação (Responder, Marcar como lida, Dispensar…). */
+export interface NotificationAction {
+  index: number;
+  title: string;
+}
+
+/** Processo ativo no computador conectado (Gerenciador de Tarefas). */
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  cpu: number;
+  mem: number;
+}
+
+export interface ProcessSnapshot {
+  platform: string;
+  processes: ProcessInfo[];
+  total: number;
+}
+
+/** MAC/IP/broadcast usados no Wake-on-LAN e no controle de sessão. */
+export interface PowerInfo {
+  ok: boolean;
+  mac: string;
+  address: string;
+  broadcast: string;
+  hostname: string;
+  interface?: string;
+  platform?: string;
+  deviceName?: string;
+}
+
+/** Fluxo de áudio de um aplicativo (PipeWire/PulseAudio). */
+export interface AudioStreamInfo {
+  index: number;
+  app: string;
+  media: string;
+  volume: number;
+  muted: boolean;
+  sink?: string;
 }
 
 export interface SmsMessage {
@@ -254,6 +308,11 @@ export const PLUGIN_DEFINITIONS: PluginDefinition[] = [
   {id: 'fileBrowser', category: 'transferencia'},
   {id: 'automations', category: 'automacoes'},
   {id: 'deviceSpecs', category: 'sistema'},
+  {id: 'taskManager', category: 'sistema'},
+  {id: 'powerSession', category: 'sistema'},
+  {id: 'deviceFinder', category: 'controle'},
+  {id: 'appAudioMixer', category: 'controle'},
+  {id: 'richNotifications', category: 'sistema'},
 ];
 
 export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
@@ -268,6 +327,11 @@ export const DEFAULT_ENABLED_PLUGINS: Record<PluginId, boolean> = {
   fileBrowser: true,
   automations: true,
   deviceSpecs: true,
+  taskManager: true,
+  powerSession: true,
+  deviceFinder: true,
+  appAudioMixer: true,
+  richNotifications: true,
 };
 
 export const AUTOMATION_TRIGGER_KEYS: AutomationTriggerKey[] = [

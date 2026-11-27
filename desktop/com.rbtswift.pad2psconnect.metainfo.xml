@@ -24,6 +24,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-11-27">
+      <p>Cinco novos módulos opcionais (16 no total): gerenciador de tarefas com encerramento de processos, Wake-on-LAN e controle de sessão (bloquear, suspender, reiniciar, desligar e timer), localizador com lanterna e alerta em tela cheia no Android, mixer de áudio por aplicativo com PipeWire/PulseAudio e notificações com ações rápidas (responder e dispensar) executadas no celular.</p>
+    </release>
     <release version="1.0.3" date="2026-11-27">
       <p>Os 11 módulos passam a executar ações reais no aparelho remoto: comandos de shell no Desktop com stdout/stderr, clipboard real (wl-copy/wl-paste e electron.clipboard), MPRIS/playerctl, alarme audível, arquivos em stream, links abertos no navegador, notificações e chamadas do Android espelhadas, SMS com permissão explícita, ficha técnica real e gate de módulos com ACK por pacote.</p>
     </release>

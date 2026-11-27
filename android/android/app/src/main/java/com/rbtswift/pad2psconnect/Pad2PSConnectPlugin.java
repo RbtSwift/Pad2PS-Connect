@@ -352,4 +352,32 @@ public class Pad2PSConnectPlugin extends Plugin {
             c.resolve(toJSObject(engine.setModules(partial)));
         });
     }
+
+    /* ---------------- módulos opcionais da Fase 2 ---------------- */
+
+    /** Executa uma ação de módulo no PC pareado e devolve o ACK (bloqueante). */
+    @PluginMethod
+    public void moduleAction(PluginCall call) {
+        runAsync(call, c -> {
+            Integer timeout = c.getInt("timeoutMs", 15000);
+            JSONObject fields = c.getObject("fields");
+            c.resolve(toJSObject(engine.moduleAction(
+                    c.getString("deviceId"),
+                    c.getString("actionType"),
+                    fields == null ? new JSONObject() : fields,
+                    timeout == null ? 15000 : timeout)));
+        });
+    }
+
+    /** Magic Packet UDP 9 com o MAC/broadcast capturados no pareamento. */
+    @PluginMethod
+    public void wakeOnLan(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.wakeOnLan(
+                c.getString("mac", ""), c.getString("broadcast", "")))));
+    }
+
+    @PluginMethod
+    public void powerInfo(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.powerInfo())));
+    }
 }

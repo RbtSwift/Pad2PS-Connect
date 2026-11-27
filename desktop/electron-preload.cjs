@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('pad2psConnect', {
   getCommands: invoke('lan:getCommands'),
   setCommands: invoke('lan:setCommands'),
   mediaState: invoke('lan:mediaState'),
+  /* Módulos opcionais da Fase 2 (processos, energia, lanterna, mixer, notificações). */
+  moduleAction: invoke('lan:moduleAction'),
+  localPowerInfo: invoke('lan:localPowerInfo'),
+  sendRichAction: invoke('lan:sendRichAction'),
   onEvent: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('pad2ps:event', handler);

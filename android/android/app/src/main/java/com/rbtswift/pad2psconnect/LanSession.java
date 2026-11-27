@@ -621,6 +621,16 @@ class LanSession {
             case "command":
             case "sms":
             case "slide":
+            case "task:list":
+            case "task:kill":
+            case "power:info":
+            case "power:wol":
+            case "power:session":
+            case "finder:torch":
+            case "finder:alert":
+            case "audio:mixer":
+            case "audio:stream":
+            case "rich:action":
                 host.onRemoteAction(this, type, message);
                 break;
             case "specs:request":

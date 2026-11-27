@@ -579,6 +579,17 @@ class LanSession extends EventEmitter {
           app: String(message.app || ''),
           sender: String(message.sender || ''),
           message: String(message.message || ''),
+          notifId: String(message.notifId || message.key || ''),
+          package: String(message.package || ''),
+          actions: Array.isArray(message.actions)
+            ? message.actions
+                .filter((action) => action && typeof action.title === 'string')
+                .map((action, index) => ({
+                  index: Number.isFinite(Number(action.index)) ? Number(action.index) : index,
+                  title: String(action.title).slice(0, 60),
+                }))
+            : [],
+          canReply: Boolean(message.canReply),
           device: this.remoteDevice(),
         });
         break;
@@ -597,6 +608,19 @@ class LanSession extends EventEmitter {
 
       case 'specs':
         this.emit('specs', {specs: message.specs || null, device: this.remoteDevice()});
+        break;
+
+      case 'power:info':
+        this.emit('power:info', {
+          info: {
+            mac: String(message.mac || ''),
+            address: String(message.address || ''),
+            broadcast: String(message.broadcast || ''),
+            hostname: String(message.hostname || ''),
+            deviceName: String(message.deviceName || ''),
+          },
+          device: this.remoteDevice(),
+        });
         break;
 
       case 'filedownload':

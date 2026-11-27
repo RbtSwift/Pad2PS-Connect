@@ -1,6 +1,6 @@
 # Arquitetura e manutenção do Pad2PS-Connect
 
-Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.0.2` e serve como ponto de partida
+Este guia descreve o código de `RbtSwift/Pad2PS-Connect` na versão `1.1.0` e serve como ponto de partida
 para outra pessoa ou IA continuar o trabalho. Tudo aqui foi verificado nos arquivos deste repositório;
 configuração de contas, segredos e lojas externas não pode ser inferida do código.
 
@@ -20,7 +20,7 @@ registra a limitação nos Logs de Rede.
 
 ## Arquivos principais
 
-- `package.json`: versão única da família (`1.0.2`), scripts de build/empacotamento.
+- `package.json`: versão única da família (`1.1.0`), scripts de build/empacotamento.
 - `src/App.tsx`: composição da UI e assinatura de eventos (`pairing:incoming`, `pairing:accepted`, arquivos,
   clipboard, notificações, chamadas).
 - `src/services/connectService.ts`: ponte para o bridge, persistência (`localStorage`), logs de rede,
@@ -40,9 +40,12 @@ registra a limitação nos Logs de Rede.
   `preferredLocalAddress` (IP real do Wi-Fi).
 - `desktop/lan/discovery.cjs`: anúncio UDP 1716 (broadcast + multicast), sem PIN no payload.
 - `desktop/lan/store.cjs`: identidade persistente em `<userData>/lan-identity.json` (nunca versionado).
+- `desktop/lan/modules.cjs`: registro dos **16 módulos**, mapa `tipo → módulo`, categorias e gate.
+- `desktop/lan/system.cjs`: efeitos reais no SO (shell, MPRIS, áudio, entrada, processos, sessão, WOL).
 - `android/android/app/src/main/java/com/rbtswift/pad2psconnect/`: `LanEngine`, `LanSession`, `LanCrypto`,
   `LanSpecs`, `Pad2PSConnectPlugin`, `MainActivity`, `QrScannerActivity`, `QrScanBridge`,
-  `PairingActionReceiver`, `Pad2PSNotificationListener`, `Pad2PSSmsReceiver`.
+  `PairingActionReceiver`, `Pad2PSNotificationListener`, `Pad2PSSmsReceiver`, `TorchController`,
+  `FinderAlertActivity`.
 - `scripts/build-linux-packages.sh`: gera `.deb` e `.rpm` com `ar`/`rpmbuild` (sem fpm).
 - `scripts/build-flatpak.sh`: build do Electron + `flatpak-builder` + `build-bundle` no ramo `stable`.
 
@@ -139,11 +142,12 @@ App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo ar
 6. Teste em aparelho real: pareamento (mesmo código nos dois), recusa, QR, notificações e gravação em
    `Downloads/Pad2PS-Connect`.
 
-## Barramento de módulos e formato dos pacotes (1.0.3)
+## Barramento de módulos e formato dos pacotes (1.1.0)
 
 Toda mensagem de controle é **uma linha JSON** cifrada com AES-256-GCM (`{enc:1, iv, tag, data}`)
 sobre a sessão TCP autenticada por ECDH + código SAS. A partir da 1.0.3 nenhuma ação fica só na UI:
-cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK.
+cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK. A 1.1.0
+acrescenta cinco módulos opcionais (16 no total) mantendo o mesmo envelope e o mesmo gate.
 
 | Campo | Descrição |
 |---|---|
@@ -176,13 +180,84 @@ Envio de arquivos continua em `file:offer` → `file:accept` → `file:chunk` (b
 | `input` | `input`, `shortcut`, `slide` | `ydotool`/`wtype` (Wayland), `xdotool` (X11) e SendKeys (Windows); no Android o ACK devolve `input_not_supported_on_android` |
 | `automations` | (local) | Regras avaliadas no backend com ação real (`pause_media`, `desktop_alert`, `sync_clipboard`, `mute_volume`, `open_launcher`) |
 | `moduleManager` | `module:state` | Estado ativo/inativo propagado e aplicado dos dois lados |
+| `taskManager` | `task:list`, `task:kill` | `ps -eo pid,pcpu,rss,comm` no Linux e `Win32_PerfFormattedData_PerfProc_Process` no Windows; encerra com `SIGTERM`/`SIGKILL` ou `taskkill /F` |
+| `powerSession` | `power:info`, `power:wol`, `power:session` | MAC/broadcast da interface ativa, Magic Packet UDP 9 e `loginctl`/`systemctl` (Linux) ou `rundll32`/`shutdown` (Windows) |
+| `deviceFinder` | `finder:torch`, `finder:alert` | `CameraManager.setTorchMode` + pisca; alerta de tela cheia com alarme no Android e notificação + WAV no PC |
+| `appAudioMixer` | `audio:mixer`, `audio:stream` | `pactl list sink-inputs` e `set-sink-input-volume`/`set-sink-input-mute` por aplicativo (PipeWire/PulseAudio) |
+| `richNotifications` | `notification` (com ações), `rich:action` | `Notification.Action` → `PendingIntent`/`RemoteInput` executados no Android; dispensar (`actionIndex: -1`) nos dois aparelhos |
+
+### Módulos opcionais da Fase 2 (1.1.0)
+
+Todos usam o mesmo envelope `{t, id, module, ...campos}` e respondem com ACK. Payloads:
+
+**`taskManager`** — gerenciador de tarefas e processos remoto.
+
+```json
+{"t":"task:list","id":"a-1732...-9f2c","module":"taskManager"}
+{"t":"task:kill","id":"a-1732...-9f2d","module":"taskManager","pid":4242,"force":true}
+```
+
+ACK de `task:list`: `{"ok":true,"result":{"platform":"linux","total":2,"processes":[{"pid":4242,"name":"game","cpu":87,"mem":2048}]}}`.
+No Android o ACK é `requires_desktop`.
+
+**`powerSession`** — Wake-on-LAN e controle de sessão.
+
+```json
+{"t":"power:info","id":"a-1732...-9f30","module":"powerSession"}
+{"t":"power:wol","id":"a-1732...-9f31","module":"powerSession","mac":"AA:BB:CC:DD:EE:FF","broadcast":"192.168.1.255"}
+{"t":"power:session","id":"a-1732...-9f32","module":"powerSession","action":"timer","minutes":30}
+```
+
+`power:info` devolve `{ok, mac, address, broadcast, netmask, hostname, interface, platform}`. O Desktop
+envia esse quadro **automaticamente após o `ready`** (sem `id`, sem ACK) para o Android guardar o MAC e
+poder acordar o PC mesmo com ele desligado. Ações de `power:session`: `lock`, `suspend`, `reboot`,
+`shutdown`, `timer` (com `minutes` 1–1440) e `cancel-timer`.
+
+**`deviceFinder`** — localizador bidirecional e lanterna.
+
+```json
+{"t":"finder:torch","id":"a-...","module":"deviceFinder","on":true,"blink":false,"durationMs":15000}
+{"t":"finder:alert","id":"a-...","module":"deviceFinder","message":"Cadê o celular?","durationMs":30000}
+```
+
+No Android a lanterna usa `CameraManager.setTorchMode` (`blink` pisca por `durationMs`, padrão 15 s) e o
+alerta abre `FinderAlertActivity` em tela cheia sobre a tela de bloqueio com `AlarmPlayer`. No PC o
+`finder:torch` responde `torch_requires_camera_device` e o `finder:alert` gera notificação nativa + alarme.
+
+**`appAudioMixer`** — mixer por aplicativo.
+
+```json
+{"t":"audio:mixer","id":"a-...","module":"appAudioMixer"}
+{"t":"audio:stream","id":"a-...","module":"appAudioMixer","index":12,"volume":40,"muted":false}
+```
+
+ACK de `audio:mixer`: `{"ok":true,"result":{"backend":"pactl","streams":[{"index":12,"app":"Spotify","media":"Song","volume":55,"muted":false}]}}`.
+`volume` vai de 0 a 150 (o ACK limita) e `muted` é booleano; o fluxo é identificado pelo `index` do
+`sink-input`, então cada aplicativo tem volume independente. Windows responde
+`windows_audio_sessions_indisponivel`.
+
+**`richNotifications`** — notificações com ações rápidas.
+
+```json
+{"t":"notification","app":"WhatsApp","sender":"Ravi","message":"oi",
+ "notifId":"0|com.whatsapp|42","package":"com.whatsapp",
+ "actions":[{"index":0,"title":"Responder"},{"index":1,"title":"Marcar como lida"}],"canReply":true}
+{"t":"rich:action","id":"a-...","module":"richNotifications","notifId":"0|com.whatsapp|42",
+ "package":"com.whatsapp","actionIndex":0,"replyText":"chego já"}
+```
+
+O `Pad2PSNotificationListener` publica `notifId` (`StatusBarNotification.getKey()`), o pacote, os títulos
+das `Notification.Action` e `canReply` quando existe `RemoteInput`. O Desktop executa a ação pelo
+`PendingIntent` (com `RemoteInput` preenchido quando há `replyText`) ou dispensa com `actionIndex: -1`.
+No PC o `rich:action` responde `rich_action_requires_phone`.
 
 ### Gate de módulos
 
-`module:state` (`{"commands": true, "media": false, ...}`) é enviado no `ready` e a cada alteração.
-Pacote de módulo desativado recebe `{"ok":false,"error":"module_disabled"}` e **nada** é executado;
-no envio a UI já falha com o mesmo código. A origem é `settings.modules` em `lan-identity.json`
-(Desktop) e `SharedPreferences.modules` (Android).
+`module:state` (`{"commands": true, "media": false, ..., "taskManager": true}`) é enviado no `ready` e a
+cada alteração. Pacote de módulo desativado recebe `{"ok":false,"error":"module_disabled"}` e **nada**
+é executado; no envio a UI já falha com o mesmo código. A origem é `settings.modules` em
+`lan-identity.json` (Desktop) e `SharedPreferences.modules` (Android). Os cinco módulos novos nascem
+ativos e podem ser desligados individualmente em Configurações → Módulos (16/16).
 
 ### Automações
 
@@ -193,5 +268,9 @@ Ações: `pause_media`, `desktop_alert`, `sync_clipboard`, `mute_volume`, `open_
 ### Teste do barramento
 
 ```bash
-node scripts/test-lan-modules.mjs   # dois LanService reais em TCP 1716, 24 verificações
+node scripts/test-lan-modules.mjs   # dois LanService reais em TCP 1716, 36 verificações
 ```
+
+O teste cobre os 16 módulos: pareamento SAS, shell real, clipboard, arquivos, links, MPRIS, notificações,
+chamadas, SMS, specs, entrada, automações, gate, processos, energia/WOL, lanterna (recusa explícita no PC),
+mixer por aplicativo e ações de notificação. `system.*` é substituído por stubs para não tocar o desktop.

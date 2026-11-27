@@ -5,12 +5,14 @@
  * Sobe DOIS LanService reais em Node puro (sem Electron), pareia os dois por TCP
  * na mesma sessão cifrada usada pelo app e exercita os 11 módulos com ACK:
  *
- *   1. Ping & Alarme            7. SMS
- *   2. Comandos de Terminal     8. Bateria / Ficha técnica
- *   3. Clipboard                9. Entrada remota
- *   4. Arquivos e Links        10. Automações por contexto
- *   5. Mídia (MPRIS)           11. Gerenciamento de módulos (gate)
- *   6. Notificações & Chamadas
+ *   1. Ping & Alarme            9. Entrada remota
+ *   2. Comandos de Terminal    10. Automações por contexto
+ *   3. Clipboard               11. Gerenciamento de módulos (gate)
+ *   4. Arquivos e Links        12. Gerenciador de Tarefas (Fase 2)
+ *   5. Mídia (MPRIS)           13. Energia & Sessão / Wake-on-LAN
+ *   6. Notificações & Chamadas  14. Localizador & Lanterna
+ *   7. SMS                      15. Mixer de áudio por aplicativo
+ *   8. Bateria / Ficha técnica  16. Notificações com ações rápidas
  *
  * Efeitos colaterais perigosos (áudio, xdotool, MPRIS real, abrir navegador) são
  * substituídos por stubs — o shell é executado de verdade (`echo`), mas nada toca
@@ -75,6 +77,51 @@ system.pauseMedia = async () => {
 system.setMuted = async (muted) => {
   stubState.muted += muted ? 1 : 0;
   return {ok: true, muted: Boolean(muted)};
+};
+
+/* Módulos da Fase 2: nenhum efeito real no desktop do usuário. */
+const phase2 = {
+  kills: [],
+  sessions: [],
+  wol: [],
+  audioSet: [],
+  streams: [{index: 1, app: 'Spotify', media: 'Stub Song', volume: 55, muted: false, sink: '0'}],
+};
+
+system.listProcesses = async () => ({
+  ok: true,
+  platform: 'linux',
+  processes: [{pid: 4242, name: 'pad2ps-test', cpu: 12, mem: 64}],
+});
+system.killProcess = async (pid, force) => {
+  phase2.kills.push({pid: Number(pid), force: Boolean(force)});
+  return {ok: true, pid: Number(pid), signal: force ? 'SIGKILL' : 'SIGTERM'};
+};
+system.networkDetails = async () => ({
+  ok: true,
+  hostname: 'pc-teste',
+  platform: 'linux',
+  interface: 'wlan0',
+  address: '192.168.1.10',
+  netmask: '255.255.255.0',
+  broadcast: '192.168.1.255',
+  mac: 'AA:BB:CC:DD:EE:FF',
+});
+system.sendMagicPacket = async (mac, broadcast) => {
+  phase2.wol.push({mac, broadcast});
+  return {ok: true, mac: String(mac).toUpperCase(), broadcast, port: 9};
+};
+system.sessionControl = async (action, minutes) => {
+  phase2.sessions.push({action, minutes});
+  return {ok: true, action, minutes};
+};
+system.audioStreams = async () => ({ok: true, backend: 'stub', streams: phase2.streams});
+system.setAudioStream = async (index, changes = {}) => {
+  phase2.audioSet.push({index, ...changes});
+  const stream = phase2.streams.find((item) => item.index === index);
+  if (stream && typeof changes.volume === 'number') stream.volume = changes.volume;
+  if (stream && typeof changes.muted === 'boolean') stream.muted = changes.muted;
+  return {ok: true, index, applied: [changes]};
 };
 
 /* ---------------- infraestrutura ---------------- */
@@ -287,6 +334,150 @@ try {
   await sessionA.send({t: 'module:state', modules: {commands: true}});
   await delay(200);
   check('11. Estado de módulos trafega no barramento', true);
+
+  /* 12. Gerenciador de tarefas & processos */
+  const taskAck = await a.service.moduleAction({deviceId: infoB.deviceId, type: 'task:list'});
+  const taskProcesses = taskAck.result && Array.isArray(taskAck.result.processes)
+    ? taskAck.result.processes
+    : [];
+  check(
+    '12. Lista de processos chega por ACK (PID/CPU/RAM)',
+    taskAck.ok && taskProcesses[0]?.pid === 4242 && taskProcesses[0]?.cpu === 12,
+    `${taskAck.result?.total ?? 0} processo(s)`
+  );
+
+  const killAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'task:kill',
+    fields: {pid: 4242, force: true},
+  });
+  check(
+    '12. Encerramento forçado aplica SIGKILL no processo',
+    killAck.ok && phase2.kills.some((entry) => entry.pid === 4242 && entry.force),
+    killAck.result?.signal
+  );
+
+  /* 13. Energia & sessão / Wake-on-LAN */
+  const powerAck = await a.service.moduleAction({deviceId: infoB.deviceId, type: 'power:info'});
+  check(
+    '13. MAC e broadcast capturados para Wake-on-LAN',
+    powerAck.ok && powerAck.result?.mac === 'AA:BB:CC:DD:EE:FF' && powerAck.result?.broadcast === '192.168.1.255',
+    `${powerAck.result?.mac} · ${powerAck.result?.broadcast}`
+  );
+
+  const wolAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'power:wol',
+    fields: {mac: 'AA:BB:CC:DD:EE:FF', broadcast: '192.168.1.255'},
+  });
+  check(
+    '13. Magic Packet enviado na porta UDP 9',
+    wolAck.ok && phase2.wol.length > 0 && wolAck.result?.port === 9,
+    JSON.stringify(phase2.wol.at(-1))
+  );
+
+  const sessionAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'power:session',
+    fields: {action: 'timer', minutes: 30},
+  });
+  check(
+    '13. Timer de desligamento agendado com ACK',
+    sessionAck.ok && phase2.sessions.some((entry) => entry.action === 'timer' && entry.minutes === 30)
+  );
+
+  /* 14. Localizador & lanterna */
+  const torchAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'finder:torch',
+    fields: {on: true},
+  });
+  check(
+    '14. PC sem câmera recusa a lanterna com erro explícito',
+    torchAck.ok === false && torchAck.error === 'torch_requires_camera_device',
+    torchAck.error
+  );
+
+  const alarmsBefore = stubState.alarms;
+  const alertAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'finder:alert',
+    fields: {message: 'Cadê o celular?', durationMs: 1500},
+  });
+  check(
+    '14. Alerta de localização toca e notifica no par',
+    alertAck.ok && stubState.alarms === alarmsBefore + 1,
+    `${stubState.alarms} alarme(s)`
+  );
+
+  /* 15. Mixer de áudio por aplicativo */
+  const mixerAck = await a.service.moduleAction({deviceId: infoB.deviceId, type: 'audio:mixer'});
+  check(
+    '15. Fluxos de áudio por aplicativo listados',
+    mixerAck.ok && mixerAck.result?.streams?.[0]?.app === 'Spotify',
+    mixerAck.result?.streams?.[0]?.app
+  );
+
+  const streamAck = await a.service.moduleAction({
+    deviceId: infoB.deviceId,
+    type: 'audio:stream',
+    fields: {index: 1, volume: 20, muted: true},
+  });
+  check(
+    '15. Volume e mudo aplicados só ao fluxo do aplicativo',
+    streamAck.ok &&
+      phase2.audioSet.some(
+        (entry) => entry.index === 1 && entry.volume === 20 && entry.muted === true
+      ),
+    JSON.stringify(phase2.audioSet.at(-1))
+  );
+
+  /* 16. Notificações com ações rápidas */
+  await sessionB.send({
+    t: 'notification',
+    app: 'WhatsApp',
+    sender: 'Ravi',
+    message: 'responda esta mensagem',
+    notifId: '0|com.whatsapp|42',
+    package: 'com.whatsapp',
+    actions: [
+      {index: 0, title: 'Responder'},
+      {index: 1, title: 'Marcar como lida'},
+    ],
+    canReply: true,
+  });
+  const richEvent = await waitEvent(
+    eventsA,
+    (event) => event.type === 'notification' && event.notifId === '0|com.whatsapp|42',
+    8000,
+    'notificação com ações em A'
+  );
+  check(
+    '16. Ações rápidas da notificação chegam ao Desktop',
+    richEvent.actions?.length === 2 && richEvent.canReply === true,
+    `${richEvent.actions?.map((action) => action.title).join(' / ')}`
+  );
+
+  const richAck = await a.service.sendRichAction({
+    deviceId: infoB.deviceId,
+    notifId: '0|com.whatsapp|42',
+    actionIndex: 1,
+  });
+  check(
+    '16. Ação no dispositivo sem notificações responde erro explícito',
+    richAck.ok === false && richAck.error === 'rich_action_requires_phone',
+    richAck.error
+  );
+
+  /* Gate dos módulos novos: desativado no par → ACK module_disabled */
+  b.service.setModules({appAudioMixer: false});
+  const blockedMixer = await a.service.moduleAction({deviceId: infoB.deviceId, type: 'audio:mixer'});
+  check(
+    '16. Gate bloqueia módulo da Fase 2 desativado no par',
+    blockedMixer.ok === false && blockedMixer.error === 'module_disabled',
+    blockedMixer.error
+  );
+  b.service.setModules({appAudioMixer: true});
 } catch (error) {
   failures += 1;
   console.error('✘ Erro fatal no teste:', error);

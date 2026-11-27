@@ -169,6 +169,9 @@ const handlers = {
   'lan:getCommands': () => service.getCommands(),
   'lan:setCommands': (options) => service.setCommands((options && options.commands) || []),
   'lan:mediaState': () => service.mediaState(),
+  'lan:moduleAction': (options) => service.moduleAction(options || {}),
+  'lan:localPowerInfo': () => service.localPowerInfo(),
+  'lan:sendRichAction': (options) => service.sendRichAction(options || {}),
 };
 
 function registerIpc() {

@@ -1,4 +1,4 @@
-# 🔗 Pad2PS Connect (`v1.0.2`)
+# 🔗 Pad2PS Connect (`v1.1.0`)
 
 Integração em rede local (Wi-Fi/LAN) entre **PC (Linux/Windows)** e **Android**, 100% offline e sem custo:
 descoberta automática de dispositivos, pareamento por código verificado (SAS) ou QR Code com criptografia,
@@ -26,6 +26,17 @@ ping de latência, alarme de localização e ficha técnica real do dispositivo.
 - **Notificações espelhadas, chamadas e SMS** no Android via serviços nativos.
 - **Ficha técnica real** (SO, CPU, RAM, GPU, disco, placa, bateria) e exportação `.txt`/`.pdf` em
   `Downloads/Pad2PS-Connect`.
+- **16 módulos ativáveis individualmente**, incluindo os cinco opcionais da Fase 2:
+  - **Gerenciador de Tarefas:** processos reais com PID, CPU (%) e RAM (MB), filtro por nome, ordenação por
+    CPU/RAM e encerramento com `SIGTERM` ou forçado com `SIGKILL`/`taskkill /F` (com confirmação).
+  - **Energia & Sessão:** MAC e broadcast capturados no pareamento, Magic Packet UDP 9 (acorda o PC
+    desligado), bloquear, suspender, reiniciar, desligar e timer de desligamento de 15/30/60 min.
+  - **Localizador & Lanterna:** flash da câmera no Android (`CameraManager`) ligado, desligado ou piscando,
+    alerta em tela cheia com mensagem personalizada sobre a tela de bloqueio e alerta sonoro no PC.
+  - **Mixer de Áudio por Aplicativo:** fluxos do PipeWire/PulseAudio com volume e mudo independentes por
+    programa.
+  - **Notificações com Ações Rápidas:** Responder (`RemoteInput`), Marcar como lida e Dispensar executados no
+    celular pelo Desktop.
 
 ---
 
@@ -72,6 +83,10 @@ docs/                     arquitetura/manutenção e lojas/pendências
 - **Mensagens:** `ping/pong`, `clipboard`, `url`, `alarm`, `alarm:stop`, `input`, `shortcut`, `media`,
   `command`, `sms`, `notification`, `call`, `slide`, `specs:request/specs`, `filedownload`,
   `file:offer/accept/reject/chunk/end/cancel`.
+- **Módulos da Fase 2:** `task:list`, `task:kill`, `power:info`, `power:wol`, `power:session`,
+  `finder:torch`, `finder:alert`, `audio:mixer`, `audio:stream`, `rich:action` — todos com `id`/`module`
+  e ACK. O formato completo de cada payload está em
+  [`docs/ARQUITETURA_E_MANUTENCAO.md`](docs/ARQUITETURA_E_MANUTENCAO.md).
 - **Arquivos:** blocos base64 de 32 KB com progresso real e SHA-256 no destino. No PC vão para
   `~/Downloads/Pad2PS Connect`; no Android para `Download/Pad2PS Connect` (MediaStore) ou pasta privada
   quando não há permissão de armazenamento.
@@ -105,6 +120,65 @@ npm run android:aab     # AAB release
 ```
 
 Detalhes, armadilhas e checklist completo: [`MANUAL_EMPACOTAMENTO.md`](MANUAL_EMPACOTAMENTO.md).
+
+---
+
+## 🇬🇧 English
+
+**Pad2PS Connect 1.1.0** is a fully offline local-network (Wi-Fi/LAN) bridge between **Linux/Windows PCs**
+and **Android**: automatic discovery on UDP `1716`, authenticated TCP sessions (ECDH P-256 + AES-256-GCM,
+6-digit SAS or QR pairing), streamed file transfers, clipboard, media control, notifications, SMS, real
+hardware specs and a per-module gate enforced in the native backend.
+
+### Optional Phase 2 modules (16 modules total)
+
+- **Task & Process Manager** — lists real processes with PID, CPU (%) and RAM (MB); filter by name, sort by
+  CPU or memory and terminate with `SIGTERM` or force with `SIGKILL` / `taskkill /F` after confirmation.
+- **Power & Session** — MAC/broadcast captured during pairing, Wake-on-LAN Magic Packet on UDP `9` (works
+  while the PC is suspended or off), lock, suspend, restart, shut down and a 15/30/60-minute shutdown timer.
+- **Device Finder & Torch** — Android camera flash on/off/blinking through `CameraManager`, a fullscreen
+  alert with a custom message above the lock screen and an audible/visual alert on the PC.
+- **Per-App Audio Mixer** — PipeWire/PulseAudio sink inputs with independent volume and mute per application.
+- **Notifications with Quick Actions** — Reply (`RemoteInput`), mark as read and dismiss executed on the phone
+  from the desktop; dismissing removes the notification on both devices.
+
+All five are registered as `taskManager`, `powerSession`, `deviceFinder`, `appAudioMixer` and
+`richNotifications`, can be toggled individually in **Settings → Modules (16/16)** and refuse packets with
+`module_disabled` when disabled.
+
+### Wire format (TCP 1716)
+
+```json
+{"t":"task:list","id":"a-...","module":"taskManager"}
+{"t":"task:kill","id":"a-...","module":"taskManager","pid":4242,"force":true}
+{"t":"power:info","id":"a-...","module":"powerSession"}
+{"t":"power:wol","id":"a-...","module":"powerSession","mac":"AA:BB:CC:DD:EE:FF","broadcast":"192.168.1.255"}
+{"t":"power:session","id":"a-...","module":"powerSession","action":"timer","minutes":30}
+{"t":"finder:torch","id":"a-...","module":"deviceFinder","on":true,"blink":false}
+{"t":"finder:alert","id":"a-...","module":"deviceFinder","message":"Where are you?","durationMs":30000}
+{"t":"audio:mixer","id":"a-...","module":"appAudioMixer"}
+{"t":"audio:stream","id":"a-...","module":"appAudioMixer","index":12,"volume":40,"muted":false}
+{"t":"rich:action","id":"a-...","module":"richNotifications","notifId":"0|com.whatsapp|42","package":"com.whatsapp","actionIndex":0,"replyText":"on my way"}
+```
+
+Every action answers with `{"t":"ack","id","module","action","ok","result","error"}`. Platform gaps are
+explicit: Android returns `requires_desktop` for processes, session control and the per-app mixer; the PC
+returns `torch_requires_camera_device`, `rich_action_requires_phone` and `sms_requires_phone`.
+
+### Build and verify
+
+```bash
+npm install
+npm run lint                     # tsc --noEmit
+npm run build                    # web bundle
+desktop: npm run pack:linux      # AppImage + .deb + .rpm
+npm run desktop:flatpak          # .flatpak (stable branch)
+npm run android:apk && npm run android:aab
+node scripts/test-lan-modules.mjs # two real services over TCP 1716, 36 checks
+```
+
+Full payload reference, invariants and maintenance routine:
+[`docs/ARQUITETURA_E_MANUTENCAO.md`](docs/ARQUITETURA_E_MANUTENCAO.md).
 
 ---
 

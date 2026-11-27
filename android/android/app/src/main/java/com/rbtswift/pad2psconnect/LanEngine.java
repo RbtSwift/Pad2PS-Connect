@@ -233,6 +233,7 @@ public class LanEngine implements LanSession.Host {
         }
         inbound.clear();
         alarm.stop();
+        TorchController.release(context);
         unregisterClipboardListener();
         roster.clear();
         tcpPort = 0;
@@ -641,7 +642,8 @@ public class LanEngine implements LanSession.Host {
     private static final String MODULES_KEY = "modules";
     private static final String[] MODULE_IDS = {
             "findDevice", "commands", "clipboard", "files", "media", "notifications",
-            "sms", "specs", "input", "automations", "moduleManager"
+            "sms", "specs", "input", "automations", "moduleManager",
+            "taskManager", "powerSession", "deviceFinder", "appAudioMixer", "richNotifications"
     };
 
     /** Estado ativo/inativo dos módulos (persistido em SharedPreferences). */
@@ -711,6 +713,21 @@ public class LanEngine implements LanSession.Host {
             case "notification":
             case "call":
                 return "notifications";
+            case "task:list":
+            case "task:kill":
+                return "taskManager";
+            case "power:info":
+            case "power:wol":
+            case "power:session":
+                return "powerSession";
+            case "finder:torch":
+            case "finder:alert":
+                return "deviceFinder";
+            case "audio:mixer":
+            case "audio:stream":
+                return "appAudioMixer";
+            case "rich:action":
+                return "richNotifications";
             default:
                 return "";
         }
@@ -745,6 +762,67 @@ public class LanEngine implements LanSession.Host {
                 }
                 case "sms": {
                     JSONObject result = sendSmsText(message.optString("to", ""), message.optString("text", ""));
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    break;
+                }
+                case "task:list":
+                case "task:kill": {
+                    session.sendAck(id, module, type, false, null, "requires_desktop");
+                    emit(LanSession.event("log", "message",
+                            "Gerenciador de tarefas disponível apenas no Desktop."));
+                    break;
+                }
+                case "power:session": {
+                    session.sendAck(id, module, type, false, null, "requires_desktop");
+                    emit(LanSession.event("log", "message",
+                            "Controle de sessão do PC disponível apenas no Desktop."));
+                    break;
+                }
+                case "power:info": {
+                    JSONObject info = savePowerInfo(message);
+                    session.sendAck(id, module, type, true, info, "");
+                    break;
+                }
+                case "power:wol": {
+                    JSONObject result = wakeOnLan(message.optString("mac", ""),
+                            message.optString("broadcast", ""));
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    break;
+                }
+                case "finder:torch": {
+                    JSONObject result = TorchController.setTorch(context,
+                            message.optBoolean("on", false), message.optBoolean("blink", false),
+                            message.optLong("durationMs", 15000));
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    break;
+                }
+                case "finder:alert": {
+                    String text = message.optString("message", "");
+                    long duration = message.optLong("durationMs", 30000);
+                    FinderAlertActivity.show(context, text, duration);
+                    JSONObject result = new JSONObject();
+                    result.put("ok", true);
+                    result.put("message", text);
+                    session.sendAck(id, module, type, true, result, "");
+                    emit(LanSession.event("log", "message",
+                            "Alerta de localização exibido em tela cheia."));
+                    break;
+                }
+                case "audio:mixer":
+                case "audio:stream": {
+                    session.sendAck(id, module, type, false, null, "requires_desktop");
+                    emit(LanSession.event("log", "message",
+                            "Mixer por aplicativo disponível apenas no Desktop."));
+                    break;
+                }
+                case "rich:action": {
+                    JSONObject result = Pad2PSNotificationListener.performAction(
+                            message.optString("notifId", ""),
+                            message.optInt("actionIndex", 0),
+                            message.optString("replyText", ""));
                     session.sendAck(id, module, type, result.optBoolean("ok", false), result,
                             result.optString("error", ""));
                     break;
@@ -1357,6 +1435,91 @@ public class LanEngine implements LanSession.Host {
                 throw new IOException("Tipo de mensagem desconhecido: " + kind);
         }
         session.send(frame);
+    }
+
+    /* ---------------- energia, lanterna e notificações ricas ---------------- */
+
+    /** Guarda MAC/broadcast enviados pelo Desktop para acordá-lo depois. */
+    private JSONObject savePowerInfo(JSONObject message) {
+        JSONObject info = new JSONObject();
+        try {
+            String mac = message.optString("mac", "");
+            String broadcast = message.optString("broadcast", "");
+            info.put("mac", mac);
+            info.put("broadcast", broadcast.isEmpty() ? "255.255.255.255" : broadcast);
+            info.put("address", message.optString("address", ""));
+            info.put("deviceName", message.optString("deviceName", ""));
+            info.put("hostname", message.optString("hostname", ""));
+            JSONObject stored = powerInfo();
+            java.util.Iterator<String> keys = info.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                String value = info.optString(key, "");
+                if (!value.isEmpty()) stored.put(key, value);
+            }
+            prefs.edit().putString("power_info", stored.toString()).apply();
+        } catch (Exception ignored) {
+        }
+        return info;
+    }
+
+    public JSONObject powerInfo() {
+        try {
+            return new JSONObject(prefs.getString("power_info", "{}"));
+        } catch (Exception error) {
+            return new JSONObject();
+        }
+    }
+
+    /** Envia um Magic Packet (UDP 9) mesmo sem sessão ativa com o PC. */
+    public JSONObject wakeOnLan(String mac, String broadcast) {
+        JSONObject result = new JSONObject();
+        DatagramSocket socket = null;
+        try {
+            String hex = mac == null ? "" : mac.replaceAll("[^0-9a-fA-F]", "");
+            if (!hex.matches("[0-9a-fA-F]{12}")) {
+                result.put("ok", false);
+                result.put("error", "mac_invalido");
+                return result;
+            }
+            byte[] macBytes = new byte[6];
+            for (int index = 0; index < 6; index++) {
+                macBytes[index] = (byte) Integer.parseInt(hex.substring(index * 2, index * 2 + 2), 16);
+            }
+            byte[] packet = new byte[102];
+            for (int index = 0; index < 6; index++) packet[index] = (byte) 0xFF;
+            for (int repeat = 0; repeat < 16; repeat++) {
+                System.arraycopy(macBytes, 0, packet, 6 + repeat * 6, 6);
+            }
+            String target = broadcast == null || broadcast.trim().isEmpty()
+                    ? "255.255.255.255" : broadcast.trim();
+            socket = new DatagramSocket();
+            socket.setBroadcast(true);
+            socket.send(new DatagramPacket(packet, packet.length,
+                    InetAddress.getByName(target), 9));
+            result.put("ok", true);
+            result.put("mac", hex.toUpperCase(Locale.US));
+            result.put("broadcast", target);
+            result.put("port", 9);
+            emit(LanSession.event("log", "message",
+                    "Magic Packet enviado para " + target + " (" + hex.toUpperCase(Locale.US) + ")"));
+        } catch (Exception error) {
+            try {
+                result.put("ok", false);
+                result.put("error", error.getMessage() == null ? "wol_failed" : error.getMessage());
+            } catch (Exception ignored) {
+            }
+        } finally {
+            if (socket != null) socket.close();
+        }
+        return result;
+    }
+
+    /** Executa uma ação de módulo no par e devolve o ACK real (bloqueante). */
+    public JSONObject moduleAction(String remoteId, String type, JSONObject fields, long timeoutMs)
+            throws Exception {
+        LanSession session = ensureSession(remoteId);
+        return session.sendAction(type, moduleForType(type), fields, timeoutMs);
     }
 
     public JSONObject localSpecs() {

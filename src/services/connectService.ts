@@ -29,10 +29,14 @@ import {
 } from '../types/connect';
 import type {PairingModalMode} from '../components/PairingModal';
 import type {
+  BridgeAck,
+  BridgeAudioStream,
   BridgeDevice,
   BridgeEvent,
   BridgeFilePayload,
   BridgeMediaState,
+  BridgePowerInfo,
+  BridgeProcess,
   BridgeSpecs,
   LanBridge,
 } from './lanProtocol';
@@ -82,7 +86,17 @@ export type ConnectServiceEvent =
   | {type: 'url:received'; url: string}
   | {type: 'clipboard:synced'; target: Device | null; text: string}
   | {type: 'clipboard:received'; text: string}
-  | {type: 'notification:received'; app: string; sender: string; message: string}
+  | {
+      type: 'notification:received';
+      app: string;
+      sender: string;
+      message: string;
+      notifId?: string;
+      packageName?: string;
+      canReply?: boolean;
+      actions?: Array<{index: number; title: string}>;
+    }
+  | {type: 'power:info:remote'; info: BridgePowerInfo}
   | {type: 'call:received'; state: 'ringing' | 'active' | 'idle'; number: string}
   | {type: 'remote:action'; target: Device | null; actionLabel: string}
   | {type: 'remote:text'; target: Device | null; text: string}
@@ -487,13 +501,30 @@ class ConnectService {
         break;
       }
       case 'notification': {
-        this.addLog(`Notificação espelhada — ${event.app || event.sender}: ${event.message}`);
+        const actions = Array.isArray(event.actions) ? event.actions : [];
+        this.addLog(
+          `Notificação espelhada — ${event.app || event.sender}: ${event.message}${
+            actions.length > 0 ? ` · ${actions.length} ação(ões) rápida(s)` : ''
+          }`
+        );
         this.emit({
           type: 'notification:received',
           app: event.app,
           sender: event.sender,
           message: event.message,
+          notifId: event.notifId,
+          packageName: event.package,
+          canReply: event.canReply,
+          actions,
         });
+        break;
+      }
+      case 'power:info:remote': {
+        const info = event.info;
+        this.addLog(
+          `Energia: ${info.deviceName || info.hostname || 'par'} · MAC ${info.mac || 'n/d'} · broadcast ${info.broadcast || 'n/d'}`
+        );
+        this.emit({type: 'power:info:remote', info});
         break;
       }
       case 'call': {
@@ -1168,6 +1199,11 @@ class ConnectService {
     fileBrowser: 'files',
     automations: 'automations',
     deviceSpecs: 'specs',
+    taskManager: 'taskManager',
+    powerSession: 'powerSession',
+    deviceFinder: 'deviceFinder',
+    appAudioMixer: 'appAudioMixer',
+    richNotifications: 'richNotifications',
   };
 
   /** Ativa/desativa um módulo no backend; o gate vale para pacotes recebidos e enviados. */
@@ -1253,6 +1289,102 @@ class ConnectService {
     } catch (error) {
       this.addLog(`Falha ao ler o estado de mídia: ${(error as Error).message}`);
     }
+  }
+
+  /* ---- Módulos opcionais da Fase 2 ---- */
+
+  /** Executa uma ação de módulo (processos, energia, lanterna, mixer, notificações). */
+  async moduleAction(
+    target: Device | null,
+    actionType: string,
+    fields: Record<string, unknown> = {},
+    timeoutMs?: number
+  ): Promise<BridgeAck> {
+    if (!target) {
+      this.addLog(`Ação "${actionType}" ignorada: nenhum dispositivo selecionado.`);
+      return {ok: false, error: 'no_target'};
+    }
+    if (!this.bridge || !this.started || typeof this.bridge.moduleAction !== 'function') {
+      this.addLog(`Ação "${actionType}" indisponível: bridge nativo sem suporte a módulos.`);
+      return {ok: false, error: 'bridge_unavailable'};
+    }
+    try {
+      const ack = await this.bridge.moduleAction({deviceId: target.id, actionType, fields, timeoutMs});
+      if (ack.ok === false) {
+        this.addLog(
+          `Ação "${actionType}" recusada por ${target.name}: ${
+            ack.error === 'module_disabled'
+              ? 'módulo desativado no outro dispositivo'
+              : ack.error || 'erro desconhecido'
+          }`
+        );
+      }
+      return ack;
+    } catch (error) {
+      const message = (error as Error).message;
+      this.addLog(`Falha na ação "${actionType}" em ${target.name}: ${message}`);
+      return {ok: false, error: message};
+    }
+  }
+
+  /** MAC/IP/broadcast deste computador (Wake-on-LAN e sessão). */
+  async localPowerInfo(): Promise<BridgePowerInfo | null> {
+    if (!this.bridge || typeof this.bridge.localPowerInfo !== 'function') return null;
+    try {
+      return await this.bridge.localPowerInfo();
+    } catch (error) {
+      this.addLog(`Falha ao ler o endereço de rede local: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Android: envia Magic Packet direto, sem depender da sessão com o PC. */
+  async wakeOnLan(mac: string, broadcast?: string): Promise<BridgeAck> {
+    if (!this.bridge || typeof this.bridge.wakeOnLan !== 'function') {
+      return {ok: false, error: 'wol_requires_android'};
+    }
+    try {
+      const ack = await this.bridge.wakeOnLan({mac, broadcast});
+      this.addLog(
+        ack.ok === false
+          ? `Wake-on-LAN falhou: ${ack.error || 'erro desconhecido'}`
+          : `Magic Packet enviado para ${mac} (${broadcast || '255.255.255.255'})`
+      );
+      return ack;
+    } catch (error) {
+      return {ok: false, error: (error as Error).message};
+    }
+  }
+
+  /** Executa a ação rápida de uma notificação no Android (ou dispensa nos dois). */
+  async sendRichAction(
+    target: Device | null,
+    payload: {notifId: string; packageName?: string; actionIndex?: number; replyText?: string}
+  ): Promise<BridgeAck> {
+    if (!target) return {ok: false, error: 'no_target'};
+    if (!this.bridge || typeof this.bridge.sendRichAction !== 'function') {
+      return {ok: false, error: 'bridge_unavailable'};
+    }
+    try {
+      const ack = await this.bridge.sendRichAction({deviceId: target.id, ...payload});
+      if (ack.ok === false) {
+        this.addLog(`Ação da notificação recusada: ${ack.error || 'erro desconhecido'}`);
+      }
+      return ack;
+    } catch (error) {
+      return {ok: false, error: (error as Error).message};
+    }
+  }
+
+  /** Tipagem auxiliar para os consumidores da UI. */
+  static processListOf(ack: BridgeAck): BridgeProcess[] {
+    const result = ack.result as {processes?: BridgeProcess[]} | null;
+    return result && Array.isArray(result.processes) ? result.processes : [];
+  }
+
+  static audioStreamsOf(ack: BridgeAck): BridgeAudioStream[] {
+    const result = ack.result as {streams?: BridgeAudioStream[]} | null;
+    return result && Array.isArray(result.streams) ? result.streams : [];
   }
 
   private emitMediaState(state: BridgeMediaState | null): void {

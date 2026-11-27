@@ -4,7 +4,12 @@
  */
 
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {AppAudioMixerModule} from './components/AppAudioMixerModule';
+import {DeviceFinderModule} from './components/DeviceFinderModule';
 import {FindDeviceModal} from './components/FindDeviceModal';
+import {PowerSessionModule} from './components/PowerSessionModule';
+import {RichNotificationsModule} from './components/RichNotificationsModule';
+import {TaskManagerModule} from './components/TaskManagerModule';
 import {OnboardingModal} from './components/OnboardingModal';
 import {
   PairingModal,
@@ -24,6 +29,7 @@ import {DesktopLayout} from './layouts/DesktopLayout';
 import {MobileLayout} from './layouts/MobileLayout';
 import {connectService} from './services/connectService';
 import {
+  DEFAULT_ENABLED_PLUGINS,
   INITIAL_CLIPBOARD_TEXT,
   INITIAL_DEVICES,
   INITIAL_MEDIA_STATE,
@@ -32,6 +38,7 @@ import {
   INITIAL_SMS_CONVERSATIONS,
   INITIAL_TRANSFERS,
   detectLocalHostInfo,
+  type AudioStreamInfo,
   type AutomationActionKey,
   type AutomationRule,
   type AutomationTriggerKey,
@@ -44,6 +51,8 @@ import {
   type NetworkLogEntry,
   type NotificationItem,
   type PluginId,
+  type PowerInfo,
+  type ProcessSnapshot,
   type RemoteCommand,
   type RemoteFsEntry,
   type SmsConversation,
@@ -152,6 +161,7 @@ export default function App() {
 
   const [remoteFiles] = useState<RemoteFsEntry[]>(INITIAL_REMOTE_FILES);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [localPowerInfo, setLocalPowerInfo] = useState<PowerInfo | null>(null);
 
   const activeTheme = getThemeById(themeId);
 
@@ -187,6 +197,17 @@ export default function App() {
       window.removeEventListener('offline', syncNetworkState);
     };
   }, [generalSettings.deviceName]);
+
+  // MAC/IP/broadcast deste PC (Wake-on-LAN) — lido do backend nativo.
+  useEffect(() => {
+    let cancelled = false;
+    void connectService.localPowerInfo().then((info) => {
+      if (!cancelled && info) setLocalPowerInfo({...info, ok: info.ok !== false});
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Endereço local (IP + porta TCP) usado no QR Code de pareamento
   useEffect(() => {
@@ -321,7 +342,23 @@ export default function App() {
           setClipboardText(event.text);
           pushToast(t.clipboard.title, event.text.slice(0, 90), 'accent', true);
           break;
-        case 'notification:received':
+        case 'notification:received': {
+          const now = new Date();
+          const time = `${String(now.getHours()).padStart(2, '0')}:${String(
+            now.getMinutes()
+          ).padStart(2, '0')}`;
+          const item: NotificationItem = {
+            id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            app: event.app,
+            sender: event.sender,
+            message: event.message,
+            time,
+            notifId: event.notifId,
+            packageName: event.packageName,
+            actions: event.actions,
+            canReply: event.canReply,
+          };
+          setNotifications((prev) => [item, ...prev].slice(0, 24));
           pushToast(
             `${event.app || t.notifications.title}`,
             `${event.sender ? `${event.sender}: ` : ''}${event.message}`.slice(0, 140),
@@ -329,6 +366,7 @@ export default function App() {
             true
           );
           break;
+        }
         case 'call:received':
           if (event.state === 'ringing') {
             pushToast(t.notifications.title, `${event.number || t.common.unknownTarget}`, 'accent', true);
@@ -607,23 +645,108 @@ export default function App() {
   };
 
   const handleEnableAllPlugins = () => {
-    setEnabledPlugins({
-      fileTransfer: true,
-      clipboard: true,
-      touchpad: true,
-      mediaControl: true,
-      notifications: true,
-      sms: true,
-      remoteCommands: true,
-      presentation: true,
-      fileBrowser: true,
-      automations: true,
-      deviceSpecs: true,
-    });
-    (Object.keys(enabledPlugins) as PluginId[]).forEach((pluginId) => {
+    setEnabledPlugins({...DEFAULT_ENABLED_PLUGINS});
+    (Object.keys(DEFAULT_ENABLED_PLUGINS) as PluginId[]).forEach((pluginId) => {
       void connectService.setModuleEnabled(pluginId, true);
     });
     pushToast(t.toasts.allModulesEnabled, undefined, 'success');
+  };
+
+  /* ---- Módulos opcionais da Fase 2 ---- */
+
+  const handleTaskLoad = async (): Promise<ProcessSnapshot | null> => {
+    const ack = await connectService.moduleAction(selectedDevice, 'task:list', {}, 20000);
+    if (!ack.ok) return null;
+    const result = ack.result as ProcessSnapshot | null;
+    return result && Array.isArray(result.processes)
+      ? {...result, platform: result.platform ?? '', total: result.total ?? result.processes.length}
+      : null;
+  };
+
+  const handleTaskKill = async (pid: number, force: boolean) => {
+    const ack = await connectService.moduleAction(selectedDevice, 'task:kill', {pid, force});
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleRefreshPowerInfo = async (): Promise<PowerInfo | null> => {
+    const ack = await connectService.moduleAction(selectedDevice, 'power:info');
+    if (!ack.ok || !ack.result) return null;
+    return ack.result as PowerInfo;
+  };
+
+  const handleWakePc = async (mac: string, broadcast?: string) => {
+    // No Android o Magic Packet sai direto do celular (funciona com o PC desligado).
+    const direct = await connectService.wakeOnLan(mac, broadcast);
+    if (direct.ok) return {ok: true};
+    const ack = await connectService.moduleAction(selectedDevice, 'power:wol', {mac, broadcast});
+    return {ok: ack.ok, error: ack.error ?? direct.error};
+  };
+
+  const handleSessionAction = async (action: string, minutes?: number) => {
+    const ack = await connectService.moduleAction(selectedDevice, 'power:session', {action, minutes});
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleTorch = async (on: boolean, blink: boolean, durationMs?: number) => {
+    const ack = await connectService.moduleAction(selectedDevice, 'finder:torch', {
+      on,
+      blink,
+      durationMs,
+    });
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleFinderAlert = async (message: string, durationMs?: number) => {
+    const ack = await connectService.moduleAction(selectedDevice, 'finder:alert', {
+      message,
+      durationMs,
+    });
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleAudioLoad = async (): Promise<{streams: AudioStreamInfo[]; error?: string}> => {
+    const ack = await connectService.moduleAction(selectedDevice, 'audio:mixer');
+    const result = ack.result as {streams?: AudioStreamInfo[]} | null;
+    return {streams: result && Array.isArray(result.streams) ? result.streams : [], error: ack.ok ? undefined : ack.error};
+  };
+
+  const handleAudioSetStream = async (
+    index: number,
+    changes: {volume?: number; muted?: boolean}
+  ) => {
+    const ack = await connectService.moduleAction(selectedDevice, 'audio:stream', {index, ...changes});
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleRichAction = async (
+    item: NotificationItem,
+    actionIndex: number,
+    replyText?: string
+  ) => {
+    const ack = await connectService.sendRichAction(selectedDevice, {
+      notifId: item.notifId ?? '',
+      packageName: item.packageName,
+      actionIndex,
+      replyText,
+    });
+    if (ack.ok) {
+      setNotifications((prev) =>
+        prev.map((entry) =>
+          entry.id === item.id && replyText ? {...entry, repliedText: replyText} : entry
+        )
+      );
+    }
+    return {ok: ack.ok, error: ack.error};
+  };
+
+  const handleRichDismiss = async (item: NotificationItem) => {
+    const ack = await connectService.sendRichAction(selectedDevice, {
+      notifId: item.notifId ?? '',
+      packageName: item.packageName,
+      actionIndex: -1,
+    });
+    setNotifications((prev) => prev.filter((entry) => entry.id !== item.id));
+    return {ok: ack.ok, error: ack.error};
   };
 
   // File & URL Transfer
@@ -1049,6 +1172,18 @@ export default function App() {
           onDownloadRemoteFile={handleDownloadRemoteFile}
           onRefreshSpecs={handleRefreshSpecs}
           onNotify={(title, detail, tone) => pushToast(title, detail, tone, true)}
+          localPowerInfo={localPowerInfo}
+          onLoadProcesses={handleTaskLoad}
+          onKillProcess={handleTaskKill}
+          onRefreshPowerInfo={handleRefreshPowerInfo}
+          onWakePc={handleWakePc}
+          onSessionAction={handleSessionAction}
+          onTorch={handleTorch}
+          onFinderAlert={handleFinderAlert}
+          onLoadAudioStreams={handleAudioLoad}
+          onSetAudioStream={handleAudioSetStream}
+          onRichNotificationAction={handleRichAction}
+          onRichNotificationDismiss={handleRichDismiss}
         />
       ) : (
         <DesktopLayout
@@ -1110,6 +1245,18 @@ export default function App() {
           onDownloadRemoteFile={handleDownloadRemoteFile}
           onRefreshSpecs={handleRefreshSpecs}
           onNotify={(title, detail, tone) => pushToast(title, detail, tone, true)}
+          localPowerInfo={localPowerInfo}
+          onLoadProcesses={handleTaskLoad}
+          onKillProcess={handleTaskKill}
+          onRefreshPowerInfo={handleRefreshPowerInfo}
+          onWakePc={handleWakePc}
+          onSessionAction={handleSessionAction}
+          onTorch={handleTorch}
+          onFinderAlert={handleFinderAlert}
+          onLoadAudioStreams={handleAudioLoad}
+          onSetAudioStream={handleAudioSetStream}
+          onRichNotificationAction={handleRichAction}
+          onRichNotificationDismiss={handleRichDismiss}
         />
       )}
 
