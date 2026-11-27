@@ -88,15 +88,17 @@ registra a limitação nos Logs de Rede.
 | Item | Valor |
 |---|---|
 | `applicationId` / `package_name` | `com.rbtswift.pad2psconnect` |
-| Keystore (não versionada) | `android/android/app/signing.keystore` |
+| Keystore (não versionada) | `android/android/app/signing.keystore` (PKCS12, alias `my-key-alias`) |
 | SHA-256 do arquivo da keystore | `7bbe9d1b066b6ab7aac2e3dafe761aec422ce3107b347e7ab0c2cf47f7074bee` |
 | DN do certificado | `CN=Pad2PS Admin, OU=Engineering, O=Pad2PS — Guia Visual de Controle, C=US` |
 | **SHA-1** | `99:76:03:D5:A8:5A:73:C1:8B:7D:29:96:BB:69:6D:D9:A4:FD:D1:B5` |
 | **SHA-256** | `2B:11:FD:4F:8F:56:CC:38:29:49:01:7D:31:5A:54:6F:90:3E:BF:58:D6:50:D9:CE:0D:C0:E8:8E:37:01:AE:37` |
 | Digital Asset Links | `android/assetlinks.json` → `https://pad2ps.com.br/.well-known/assetlinks.json` |
+| Credenciais locais | `Pad2PS-Connect/signing.properties` (chmod 600, ignorado pelo Git) |
 
 O certificado é o mesmo dos APKs publicados de Pad2PS (`v1.0.6`) e Pad2PS-Launcher (`v1.0.19`), conferido
-com `apksigner verify --print-certs`. Senha e alias **nunca** entram no repositório:
+com `apksigner verify --print-certs`. Senha e alias **nunca** entram no repositório; ficam em
+`signing.properties` na raiz do projeto (ignorado, permissão 600) ou em variáveis de ambiente:
 
 ```bash
 export ANDROID_KEYSTORE_PASSWORD='...'
@@ -104,6 +106,11 @@ export ANDROID_KEY_ALIAS='...'
 export ANDROID_KEY_PASSWORD='...'
 cd android/android && ./gradlew assembleRelease bundleRelease
 ```
+
+O `build.gradle` lê primeiro as variáveis de ambiente, depois `signing.properties` e por último `-P`.
+As credenciais da keystore do ecossistema foram localizadas em
+`Pad2PS-Launcher-Android/android/app/build.gradle` (fallback local antigo, que usa o mesmo arquivo de
+keystore) e validadas com `keytool` contra `signing.keystore`.
 
 Extrair os fingerprints:
 

@@ -12,16 +12,26 @@ apply plugin: 'com.android.application'
  *   export ANDROID_KEY_PASSWORD=...
  *   ./gradlew assembleRelease bundleRelease
  *
- * Sem essas variáveis o build cai para a assinatura de debug (instalável, mas com
+ * Alternativa local: `Pad2PS-Connect/signing.properties` (também ignorado pelo Git,
+ * permissão 600) com as mesmas três chaves. Precedência: ambiente > arquivo > -P.
+ *
+ * Sem essas credenciais o build cai para a assinatura de debug (instalável, mas com
  * outra impressão digital — não serve para Digital Asset Links nem Play Store).
  */
 def releaseKeystoreFile = file('signing.keystore')
-def releaseStorePassword =
-        System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: project.findProperty("ANDROID_KEYSTORE_PASSWORD")
-def releaseKeyAlias =
-        System.getenv("ANDROID_KEY_ALIAS") ?: project.findProperty("ANDROID_KEY_ALIAS")
-def releaseKeyPassword =
-        System.getenv("ANDROID_KEY_PASSWORD") ?: project.findProperty("ANDROID_KEY_PASSWORD")
+
+def signingProps = new Properties()
+def signingPropsFile = file("$rootProject.projectDir/../../signing.properties")
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def signingValue = { String name ->
+    System.getenv(name) ?: signingProps.getProperty(name) ?: project.findProperty(name)
+}
+
+def releaseStorePassword = signingValue("ANDROID_KEYSTORE_PASSWORD")
+def releaseKeyAlias = signingValue("ANDROID_KEY_ALIAS")
+def releaseKeyPassword = signingValue("ANDROID_KEY_PASSWORD")
 def releaseSigningConfigured =
         releaseKeystoreFile.exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 

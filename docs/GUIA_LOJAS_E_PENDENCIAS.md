@@ -32,11 +32,11 @@ preparação local, não listagem ou aprovação em lojas externas.
 1. **Flatpak com runtime EOL:** `org.freedesktop.Platform` 24.08 não recebe mais correções; o build emite
    aviso. Atualizar `runtime-version`/`base-version` no `desktop/com.rbtswift.pad2psconnect.yml` exige
    validar o BaseApp do Electron correspondente.
-2. **Assinatura de release:** a keystore do ecossistema (`android/android/app/signing.keystore`, SHA-256
-   `2B:11:FD:…:37`, SHA-1 `99:76:03:…:B5`) já está configurada no `build.gradle`, mas depende de
-   `ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD` no ambiente. Sem elas o Gradle
-   assina em debug — foi o caso dos artefatos 1.0.2 publicados, que precisam ser regerados e reenviados
-   quando a senha estiver disponível. Para Play Store, considerar também o SHA-256 do Play App Signing.
+2. **Assinatura de release:** resolvida. Os APK/AAB 1.0.2 publicados estão assinados com
+   `CN=Pad2PS Admin` (keystore `android/android/app/signing.keystore`, SHA-256 `2B:11:FD:…:37`, SHA-1
+   `99:76:03:…:B5`, alias `my-key-alias`). As credenciais ficam em `signing.properties` na raiz (ignorado,
+   permissão 600) ou nas variáveis `ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD`.
+   Para Play Store, considerar o SHA-256 do Play App Signing além deste.
 3. **Digital Asset Links não publicado:** o arquivo existe em `android/assetlinks.json`; falta servir em
    `https://pad2ps.com.br/.well-known/assetlinks.json` (JSON, sem redirecionamento) e validar com
    `https://developers.google.com/digital-asset-links/tools/generator`.

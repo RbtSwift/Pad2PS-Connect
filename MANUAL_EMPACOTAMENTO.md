@@ -133,15 +133,25 @@ A keystore é a mesma de Pad2PS e Pad2PS-Launcher e **não** é versionada (`*.k
 |---|---|
 | Arquivo | `android/android/app/signing.keystore` |
 | SHA-256 do arquivo | `7bbe9d1b066b6ab7aac2e3dafe761aec422ce3107b347e7ab0c2cf47f7074bee` |
+| Tipo / alias | PKCS12 / `my-key-alias` |
 | Certificado | `CN=Pad2PS Admin, OU=Engineering, O=Pad2PS — Guia Visual de Controle, C=US` |
 | SHA-1 | `99:76:03:D5:A8:5A:73:C1:8B:7D:29:96:BB:69:6D:D9:A4:FD:D1:B5` |
 | SHA-256 | `2B:11:FD:4F:8F:56:CC:38:29:49:01:7D:31:5A:54:6F:90:3E:BF:58:D6:50:D9:CE:0D:C0:E8:8E:37:01:AE:37` |
 
-Credenciais só por ambiente (nunca em arquivo versionado):
+Credenciais ficam **fora do Git**. A forma mais simples é preencher `Pad2PS-Connect/signing.properties`
+(chmod 600, ignorado) com as três chaves; o `build.gradle` lê esse arquivo automaticamente:
+
+```properties
+ANDROID_KEYSTORE_PASSWORD=...
+ANDROID_KEY_ALIAS=my-key-alias
+ANDROID_KEY_PASSWORD=...
+```
+
+Alternativa (CI ou sessão temporária), com precedência sobre o arquivo:
 
 ```bash
 export ANDROID_KEYSTORE_PASSWORD='...'
-export ANDROID_KEY_ALIAS='...'
+export ANDROID_KEY_ALIAS='my-key-alias'
 export ANDROID_KEY_PASSWORD='...'
 ```
 
