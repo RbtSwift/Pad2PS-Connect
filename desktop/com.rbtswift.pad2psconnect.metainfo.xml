@@ -24,6 +24,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.2" date="2026-11-27">
+      <description>
+        <p>Código de 6 dígitos só aparece depois do handshake TCP (pair_request_ack) na porta 1716, solicitação de pareamento em primeiro plano com notificação e Aceitar/Recusar, QR Code com o IP real do Wi-Fi e pairToken, leitor nativo de QR Code no Android e relatórios .txt/.pdf em Downloads/Pad2PS-Connect.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-11-27">
       <description>
         <p>Pareamento com código verificado (SAS) igual nos dois aparelhos, scanner de QR Code com câmera no Android, atalho do Flatpak corrigido e versão inicial renomeada para 1.0.x.</p>
