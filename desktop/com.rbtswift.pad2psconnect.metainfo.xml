@@ -24,6 +24,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.3" date="2026-11-27">
+      <p>Os 11 módulos passam a executar ações reais no aparelho remoto: comandos de shell no Desktop com stdout/stderr, clipboard real (wl-copy/wl-paste e electron.clipboard), MPRIS/playerctl, alarme audível, arquivos em stream, links abertos no navegador, notificações e chamadas do Android espelhadas, SMS com permissão explícita, ficha técnica real e gate de módulos com ACK por pacote.</p>
+    </release>
     <release version="1.0.2" date="2026-11-27">
       <description>
         <p>Código de 6 dígitos só aparece depois do handshake TCP (pair_request_ack) na porta 1716, solicitação de pareamento em primeiro plano com notificação e Aceitar/Recusar, QR Code com o IP real do Wi-Fi e pairToken, leitor nativo de QR Code no Android e relatórios .txt/.pdf em Downloads/Pad2PS-Connect.</p>

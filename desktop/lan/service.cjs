@@ -18,6 +18,8 @@ const {LanStore} = require('./store.cjs');
 const {LanDiscovery} = require('./discovery.cjs');
 const {LanSession} = require('./session.cjs');
 const specsLib = require('./specs.cjs');
+const system = require('./system.cjs');
+const {ACTION_TYPES, moduleForType} = require('./modules.cjs');
 
 const VIRTUAL_IFACE = /^(docker|veth|virbr|br-|vmnet|vboxnet|tun|tap|zt|tailscale|wg|lo)/i;
 const WIFI_IFACE = /^(wl|wlan|wlp|wlo|ath|ra|wifi)/i;
@@ -80,8 +82,21 @@ function listen(server, port) {
 }
 
 class LanService extends EventEmitter {
-  constructor({userDataDir, downloadsDir}) {
+  /**
+   * @param {{userDataDir:string, downloadsDir:string, host?:object}} options
+   * `host` injeta os efeitos que dependem do Electron (notificação, clipboard,
+   * abrir URL). Sem ele, os testes rodam sem tocar na sessão gráfica.
+   */
+  constructor({userDataDir, downloadsDir, host}) {
     super();
+    const hooks = host && typeof host === 'object' ? host : {};
+    this.host = {
+      notify: typeof hooks.notify === 'function' ? hooks.notify : () => {},
+      readClipboard: typeof hooks.readClipboard === 'function' ? hooks.readClipboard : () => '',
+      writeClipboard: typeof hooks.writeClipboard === 'function' ? hooks.writeClipboard : () => {},
+      openUrl: typeof hooks.openUrl === 'function' ? hooks.openUrl : () => {},
+      openLauncher: typeof hooks.openLauncher === 'function' ? hooks.openLauncher : () => {},
+    };
     this.store = new LanStore(userDataDir);
     this.downloadsDir = downloadsDir;
     this.server = null;
@@ -140,6 +155,9 @@ class LanService extends EventEmitter {
 
     this.batteryTimer = setInterval(async () => {
       this.battery = await specsLib.readBattery();
+      if (typeof this.battery.percentage === 'number' && this.battery.percentage < 15) {
+        void this.evaluateAutomations('battery_below_15', {battery: this.battery});
+      }
     }, 60_000);
     if (this.batteryTimer.unref) this.batteryTimer.unref();
 
@@ -157,7 +175,12 @@ class LanService extends EventEmitter {
     this.sessions.clear();
     this.pendingPairing.clear();
     if (this.server) {
-      await new Promise((resolve) => this.server.close(() => resolve()));
+      const server = this.server;
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        // Encerra conexões pendentes para o close não ficar preso no handshake.
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      });
       this.server = null;
     }
     this.started = false;
@@ -246,6 +269,7 @@ class LanService extends EventEmitter {
       store: this.store,
       downloadsDir: this.downloadsDir,
       pairToken: this.pairToken,
+      isModuleEnabled: (moduleId) => this.isModuleEnabled(moduleId),
       log: (message) => this.log(message),
     });
     this.wireSession(session);
@@ -259,6 +283,13 @@ class LanService extends EventEmitter {
       this.discovery?.markPaired(decorated.id, true);
       this.emitEvent({type: 'device', device: decorated});
       this.log(`Sessão segura estabelecida com ${decorated.name} (${decorated.ip})`);
+      // Estado dos módulos e lista de comandos são autoritativos do backend.
+      void session.send({t: 'module:state', modules: this.store.modules}).catch(() => undefined);
+      const commands = this.store.commands;
+      if (commands.length > 0) {
+        void session.send({t: 'commands:list', commands}).catch(() => undefined);
+      }
+      void this.evaluateAutomations('wifi_connected', {deviceId: decorated.id, name: decorated.name});
     });
 
     session.on('paired', ({device}) => {
@@ -290,45 +321,84 @@ class LanService extends EventEmitter {
       this.log(`${device.name} exige pareamento: ${reason}`);
     });
 
-    session.on('clipboard', ({text}) => this.emitEvent({type: 'clipboard', text}));
-    session.on('url', ({url}) => this.emitEvent({type: 'url', url}));
-    session.on('alarm', ({durationMs, device}) => {
-      this.emitEvent({type: 'alarm', device: this.decorate(device), durationMs});
-      this.log(`Alarme acionado por ${device.name}`);
+    // Roteador único das ações executáveis: executa, responde com ACK e publica o resultado.
+    session.on('action', (payload) => {
+      void this.handleRemoteAction(session, payload);
     });
-    session.on('alarm:stop', () => this.emitEvent({type: 'alarm:stop'}));
 
-    session.on('input', ({text}) => {
-      void this.typeRemoteText(text);
+    session.on('ack', (ack) => {
+      this.emitEvent({
+        type: 'action:ack',
+        module: ack.module,
+        action: ack.action,
+        ok: ack.ok,
+        result: ack.result,
+        error: ack.error,
+        device: this.decorate(ack.device),
+      });
     });
-    session.on('shortcut', ({action}) => {
-      void this.runShortcut(action);
+
+    session.on('modules', ({modules}) => {
+      this.emitEvent({type: 'modules:remote', modules});
     });
-    session.on('media', ({action, value}) => {
-      void this.runMedia(action, value);
+
+    session.on('clipboard', ({text, id}) => {
+      this.gateInbound(session, id, 'clipboard', () => {
+        this.host.writeClipboard(text);
+        this.emitEvent({type: 'clipboard', text});
+        this.log(`Clipboard recebido: ${text.length} caractere(s)`);
+        void session.sendAck({id, module: 'clipboard', action: 'write'});
+      });
     });
-    session.on('command', ({command, device}) => {
-      void this.runRemoteCommand(command, device);
+
+    session.on('url', ({url, id}) => {
+      this.gateInbound(session, id, 'files', () => {
+        if (/^https?:\/\//i.test(url)) this.host.openUrl(url);
+        this.emitEvent({type: 'url', url});
+        this.log(`Link recebido e aberto: ${url}`);
+        void session.sendAck({id, module: 'files', action: 'open-url'});
+      });
     });
-    session.on('sms', ({text}) => {
-      this.emitEvent({type: 'sms', text});
-      this.log(`Mensagem recebida do celular: ${text}`);
+
+    session.on('alarm', ({durationMs, device, id}) => {
+      this.gateInbound(session, id, 'findDevice', () => {
+        const played = system.playAlarm(durationMs);
+        this.host.notify('Pad2PS Connect', `Alarme remoto de ${device.name}`);
+        this.emitEvent({type: 'alarm', device: this.decorate(device), durationMs});
+        this.log(`Alarme acionado por ${device.name} (${played.backend || played.error || 'sem áudio'})`);
+        void session.sendAck({id, module: 'findDevice', action: 'alarm', ok: Boolean(played.ok), result: played});
+      });
+    });
+
+    session.on('alarm:stop', () => {
+      system.stopAlarm();
+      this.emitEvent({type: 'alarm:stop'});
+    });
+
+    session.on('media:state', ({state}) => {
+      if (state) this.emitEvent({type: 'media:state', state});
     });
 
     session.on('notification', ({app, sender, message}) => {
+      if (!this.isModuleEnabled('notifications')) return;
+      this.host.notify(app || sender || 'Notificação', message);
       this.emitEvent({type: 'notification', app, sender, message});
       this.log(`Notificação de ${app || sender}: ${message}`);
     });
 
     session.on('call', ({state, number}) => {
+      if (!this.isModuleEnabled('notifications')) return;
       this.emitEvent({type: 'call', state, number});
       this.log(
         state === 'ringing'
           ? `Chamada recebida${number ? ` de ${number}` : ''}`
           : `Chamada ${state}${number ? ` (${number})` : ''}`
       );
+      if (state === 'ringing') {
+        void system.pauseMedia();
+        void this.evaluateAutomations('call_received', {number, state});
+      }
     });
-    session.on('slide', ({value}) => this.log(`Apresentação remota: slide ${value}`));
 
     session.on('specs:request', () => {
       void this.sendSpecs(session);
@@ -492,6 +562,7 @@ class LanService extends EventEmitter {
       mode: 'pair',
       targetId: deviceId,
       pairToken: typeof pairToken === 'string' ? pairToken : '',
+      isModuleEnabled: (moduleId) => this.isModuleEnabled(moduleId),
       log: (message) => this.log(message),
     });
     this.wireSession(session);
@@ -588,6 +659,7 @@ class LanService extends EventEmitter {
       downloadsDir: this.downloadsDir,
       mode: 'trusted',
       targetId: deviceId,
+      isModuleEnabled: (moduleId) => this.isModuleEnabled(moduleId),
       log: (message) => this.log(message),
     });
     this.wireSession(session);
@@ -629,39 +701,41 @@ class LanService extends EventEmitter {
     });
   }
 
+  /**
+   * Envia um tipo de ação para o dispositivo pareado respeitando o gate do módulo.
+   * Ações executáveis aguardam ACK; mensagens de dados (clipboard/url/download) vão direto.
+   * @returns {Promise<{ok:boolean, module:string, result?:any, error?:string}>}
+   */
   async sendText({deviceId, kind, text, value}) {
-    const session = await this.ensureSession(deviceId);
-    switch (kind) {
-      case 'clipboard':
-        await session.send({t: 'clipboard', text: String(text || '')});
-        return {ok: true};
-      case 'url':
-        await session.send({t: 'url', url: String(text || '')});
-        return {ok: true};
-      case 'input':
-        await session.send({t: 'input', text: String(text || '')});
-        return {ok: true};
-      case 'command':
-        await session.send({t: 'command', command: String(text || '')});
-        return {ok: true};
-      case 'media':
-        await session.send({t: 'media', action: String(text || ''), value: Number(value) || 0});
-        return {ok: true};
-      case 'shortcut':
-        await session.send({t: 'shortcut', action: String(text || '')});
-        return {ok: true};
-      case 'slide':
-        await session.send({t: 'slide', value: Number(value) || Number(text) || 0});
-        return {ok: true};
-      case 'sms':
-        await session.send({t: 'sms', text: String(text || '')});
-        return {ok: true};
-      case 'filedownload':
-        await session.send({t: 'filedownload', path: String(text || '')});
-        return {ok: true};
-      default:
-        throw new Error(`Tipo de mensagem desconhecido: ${kind}`);
+    const frames = {
+      clipboard: {type: 'clipboard', fields: {text: String(text || '')}},
+      url: {type: 'url', fields: {url: String(text || '')}},
+      input: {type: 'input', fields: {text: String(text || '')}},
+      command: {type: 'command', fields: {command: String(text || '')}},
+      media: {type: 'media', fields: {action: String(text || ''), value: Number(value) || 0}},
+      shortcut: {type: 'shortcut', fields: {action: String(text || '')}},
+      slide: {type: 'slide', fields: {value: Number(value) || Number(text) || 0}},
+      sms: {type: 'sms', fields: {text: String(text || '')}},
+      filedownload: {type: 'filedownload', fields: {path: String(text || '')}},
+    };
+    const frame = frames[kind];
+    if (!frame) throw new Error(`Tipo de mensagem desconhecido: ${kind}`);
+
+    const moduleId = moduleForType(frame.type);
+    if (!this.isModuleEnabled(moduleId)) {
+      throw new Error(`Módulo desativado neste dispositivo: ${moduleId}`);
     }
+
+    const session = await this.ensureSession(deviceId);
+    if (ACTION_TYPES.has(frame.type)) {
+      const ack = await session.sendAction({type: frame.type, module: moduleId, fields: frame.fields});
+      if (!ack.ok) {
+        this.log(`Ação "${frame.type}" recusada pelo par: ${ack.error || 'erro desconhecido'}`);
+      }
+      return ack;
+    }
+    await session.send({t: frame.type, ...frame.fields});
+    return {ok: true, module: moduleId, result: null, error: ''};
   }
 
   async sendFiles({deviceId, files}) {
@@ -789,109 +863,247 @@ class LanService extends EventEmitter {
     });
   }
 
-  /* ---------------- remote input / media ---------------- */
+  /* ---------------- gerenciamento de módulos ---------------- */
 
-  async typeRemoteText(text) {
-    const value = String(text || '');
-    if (!value) return;
-    if (process.platform === 'linux') {
-      const result = await execArgs('xdotool', ['type', '--clearmodifiers', '--delay', '12', value], 8000);
-      if (result.ok) {
-        this.log(`Texto remoto digitado (${value.length} caracteres)`);
-        return;
+  isModuleEnabled(moduleId) {
+    if (!moduleId) return true;
+    return this.store.modules[moduleId] !== false;
+  }
+
+  getModules() {
+    return {...this.store.modules};
+  }
+
+  setModules(partial) {
+    const modules = this.store.setModules(partial);
+    this.sessions.forEach((session) => {
+      if (session.isReady && !session.closed) {
+        void session.send({t: 'module:state', modules}).catch(() => undefined);
       }
-    }
-    this.emitEvent({type: 'clipboard', text: value});
-    this.log('Texto remoto copiado para o clipboard local (xdotool ausente).');
+    });
+    this.emitEvent({type: 'modules:updated', modules});
+    this.log(
+      `Módulos ativos: ${
+        Object.entries(modules)
+          .filter(([, enabled]) => enabled)
+          .map(([id]) => id)
+          .join(', ') || 'nenhum'
+      }`
+    );
+    return modules;
   }
 
-  async runShortcut(action) {
-    const raw = String(action || '').toLowerCase();
-    const keys = [
-      {match: ['enter', '⏎', 'confirmar'], combo: 'Return'},
-      {match: ['esc', 'cancelar'], combo: 'Escape'},
-      {match: ['tab'], combo: 'Tab'},
-      {match: ['backspace', 'apagar'], combo: 'BackSpace'},
-      {match: ['espaço', 'space', 'play'], combo: 'space'},
-      {match: ['copiar', 'copy'], combo: 'ctrl+c'},
-      {match: ['colar', 'paste'], combo: 'ctrl+v'},
-      {match: ['desfazer', 'undo'], combo: 'ctrl+z'},
-      {match: ['refazer', 'redo'], combo: 'ctrl+shift+z'},
-      {match: ['salvar', 'save'], combo: 'ctrl+s'},
-      {match: ['fechar', 'close'], combo: 'alt+F4'},
-      {match: ['volume +', 'volume up'], combo: 'XF86AudioRaiseVolume'},
-      {match: ['volume -', 'volume down'], combo: 'XF86AudioLowerVolume'},
-      {match: ['mudo', 'mute'], combo: 'XF86AudioMute'},
-      {match: ['próxima', 'next'], combo: 'XF86AudioNext'},
-      {match: ['anterior', 'prev'], combo: 'XF86AudioPrev'},
-    ];
-    const found = keys.find((entry) => entry.match.some((needle) => raw.includes(needle)));
-    if (!found) {
-      this.log(`Atalho remoto sem mapeamento: ${action}`);
+  /** Recusa pacotes de módulos desativados, respondendo ACK com erro explícito. */
+  gateInbound(session, id, moduleId, run) {
+    if (this.isModuleEnabled(moduleId)) {
+      run();
       return;
     }
-    const result = await execArgs('xdotool', ['key', '--clearmodifiers', found.combo], 5000);
-    this.log(
-      result.ok
-        ? `Atalho remoto aplicado: ${found.combo}`
-        : `Falha ao aplicar atalho (${found.combo}): instale xdotool`
-    );
+    this.log(`Pacote do módulo ${moduleId} recusado: desativado neste dispositivo`);
+    this.emitEvent({type: 'module:blocked', module: moduleId});
+    void session.sendAck({id, module: moduleId, ok: false, error: 'module_disabled'});
   }
 
-  async runMedia(action, value) {
-    const normalize = (name) => String(name || '').toLowerCase();
-    const command = normalize(action);
-    if (command === 'volume' || command === 'mute') {
-      const target = command === 'mute' ? 'mute' : String(Math.max(0, Math.min(150, Number(value) || 0)) / 100);
-      const wpctl = await execArgs('wpctl', ['set-volume', '@DEFAULT_AUDIO_SINK@', target], 4000);
-      if (wpctl.ok) {
-        this.log(`Volume remoto ajustado: ${target}`);
-        return;
+  /* ---------------- ações remotas com ACK ---------------- */
+
+  async handleRemoteAction(session, {id, type, message, device}) {
+    const moduleId = moduleForType(type) || '';
+    if (!this.isModuleEnabled(moduleId)) {
+      void session.sendAck({id, module: moduleId, action: type, ok: false, error: 'module_disabled'});
+      this.log(`Ação ${type} recusada: módulo ${moduleId} desativado`);
+      return;
+    }
+
+    const ack = {id, module: moduleId, action: type, ok: true, result: null, error: ''};
+    try {
+      switch (type) {
+        case 'command': {
+          const command = String(message.command || '');
+          if (!this.store.settings.allowRemoteCommands) {
+            ack.ok = false;
+            ack.error = 'commands_disabled';
+            this.log('Comando remoto recusado: execução desativada em lan-identity.json');
+            break;
+          }
+          const result = await system.runCommand(command);
+          ack.ok = result.ok;
+          ack.result = {
+            code: result.code,
+            stdout: String(result.stdout || '').slice(0, 8000),
+            stderr: String(result.stderr || '').slice(0, 8000),
+          };
+          this.emitEvent({
+            type: 'command:result',
+            command,
+            code: result.code,
+            stdout: ack.result.stdout,
+            stderr: ack.result.stderr,
+            ok: result.ok,
+            device: this.decorate(device),
+          });
+          this.log(`Comando remoto de ${device.name}: ${command} → exit ${result.code}`);
+          break;
+        }
+
+        case 'media': {
+          const action = String(message.action || '');
+          const value = Number(message.value) || 0;
+          const result =
+            action === 'state' ? await system.mediaState() : await system.mediaControl(action, value);
+          ack.ok = result.ok !== false;
+          ack.result = result;
+          ack.error = ack.ok ? '' : String(result.error || 'media_failed');
+          this.emitEvent({type: 'media:control', action, value, ok: ack.ok});
+          const state = await system.mediaState();
+          this.emitEvent({type: 'media:state', state});
+          this.log(`Mídia remota (${device.name}): ${action}${ack.ok ? '' : ` falhou (${ack.error})`}`);
+          break;
+        }
+
+        case 'input': {
+          const result = await system.typeText(message.text);
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = result.ok ? '' : String(result.error || 'input_failed');
+          this.log(`Texto remoto (${device.name}): ${ack.ok ? 'digitado' : `falhou (${result.error})`}`);
+          break;
+        }
+
+        case 'shortcut': {
+          const result = await system.sendShortcut(message.action);
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = result.ok ? '' : String(result.error || 'shortcut_failed');
+          this.log(`Atalho remoto (${device.name}): ${message.action} → ${ack.ok ? 'ok' : ack.error}`);
+          break;
+        }
+
+        case 'slide': {
+          const value = Number(message.value) || 0;
+          const result = await system.sendShortcut(value >= 0 ? 'slide_next' : 'slide_prev');
+          ack.ok = Boolean(result.ok);
+          ack.result = result;
+          ack.error = result.ok ? '' : String(result.error || 'slide_failed');
+          this.emitEvent({type: 'slide', value});
+          this.log(`Apresentação remota: slide ${value} → ${ack.ok ? 'ok' : ack.error}`);
+          break;
+        }
+
+        case 'sms': {
+          // O envio de SMS só existe no Android; no PC a mensagem é registrada para resposta manual.
+          const text = String(message.text || '');
+          this.emitEvent({type: 'sms', text});
+          ack.ok = false;
+          ack.error = 'sms_requires_phone';
+          this.log(`SMS recebido: ${text.slice(0, 120)} (envio exige o Android)`);
+          break;
+        }
+
+        default:
+          ack.ok = false;
+          ack.error = 'unsupported_type';
+          break;
       }
-      const pactl = await execArgs(
-        'pactl',
-        command === 'mute' ? ['set-sink-mute', '@DEFAULT_SINK@', 'toggle'] : ['set-sink-volume', '@DEFAULT_SINK@', `${Math.round(Number(value) || 0)}%`],
-        4000
-      );
-      this.log(pactl.ok ? 'Volume remoto ajustado' : 'Falha ao ajustar volume (wpctl/pactl ausentes)');
-      return;
+    } catch (error) {
+      ack.ok = false;
+      ack.error = error.message;
     }
-
-    const map = {
-      play: 'play-pause',
-      pause: 'play-pause',
-      prev: 'previous',
-      next: 'next',
-      seek: 'position',
-    };
-    const playerctlAction = map[command];
-    if (!playerctlAction) {
-      this.log(`Controle de mídia sem mapeamento: ${action}`);
-      return;
-    }
-    const args = playerctlAction === 'position' ? ['position', String(Number(value) / 1_000_000)] : [playerctlAction];
-    const result = await execArgs('playerctl', args, 5000);
-    this.log(
-      result.ok
-        ? `Mídia remota: ${playerctlAction}`
-        : 'Falha no controle de mídia (instale playerctl para MPRIS)'
-    );
+    void session.sendAck(ack);
   }
 
-  async runRemoteCommand(command, device) {
-    if (!this.store.settings.allowRemoteCommands) {
+  /* ---------------- automações por contexto ---------------- */
+
+  getAutomations() {
+    return this.store.automations;
+  }
+
+  setAutomations(rules) {
+    const saved = this.store.setAutomations(rules);
+    this.emitEvent({type: 'automations:updated', rules: saved});
+    this.log(
+      `Automações salvas: ${saved.filter((rule) => rule && rule.enabled !== false).length} ativa(s)`
+    );
+    return saved;
+  }
+
+  async runAutomationAction(actionKey, context) {
+    switch (String(actionKey || '')) {
+      case 'pause_media':
+        return system.pauseMedia();
+      case 'desktop_alert':
+        this.host.notify(
+          'Pad2PS Connect',
+          context && context.message ? String(context.message) : 'Automação disparada'
+        );
+        return {ok: true};
+      case 'sync_clipboard': {
+        const text = await this.host.readClipboard();
+        if (text) this.broadcastClipboard(text);
+        return {ok: Boolean(text)};
+      }
+      case 'mute_volume':
+        return system.setMuted(true);
+      case 'open_launcher':
+        this.host.openLauncher();
+        return {ok: true};
+      default:
+        return {ok: false, error: `acao_desconhecida:${actionKey}`};
+    }
+  }
+
+  /** Avalia as regras ativas do gatilho e executa as ações reais correspondentes. */
+  async evaluateAutomations(triggerKey, context = {}) {
+    if (!this.isModuleEnabled('automations')) return [];
+    const rules = this.store.automations.filter(
+      (rule) => rule && rule.enabled !== false && String(rule.triggerKey) === String(triggerKey)
+    );
+    const executed = [];
+    for (const rule of rules) {
+      const result = await this.runAutomationAction(rule.actionKey, context);
+      const ok = result ? result.ok !== false : true;
+      executed.push({ruleId: rule.id, triggerKey, actionKey: rule.actionKey, ok});
+      this.emitEvent({
+        type: 'automation:triggered',
+        ruleId: rule.id,
+        triggerKey,
+        actionKey: rule.actionKey,
+        ok,
+      });
       this.log(
-        `Comando remoto de ${device.name} recusado: execução desativada por segurança (lan-identity.json -> settings.allowRemoteCommands).`
+        `Automação "${triggerKey} → ${rule.actionKey}" ${
+          ok ? 'executada' : `falhou (${result && result.error})`
+        }`
       );
-      return;
     }
-    const result = await execArgs('/bin/sh', ['-c', String(command || '')], 15_000);
-    this.log(
-      `Comando remoto de ${device.name}: ${String(command)} -> ${
-        result.ok ? 'ok' : 'falhou'
-      } ${result.stdout.trim().slice(0, 200)}`
-    );
+    return executed;
   }
+
+  /* ---------------- comandos cadastrados ---------------- */
+
+  getCommands() {
+    return this.store.commands;
+  }
+
+  setCommands(commands) {
+    const saved = this.store.setCommands(commands);
+    this.sessions.forEach((session) => {
+      if (session.isReady && !session.closed) {
+        void session.send({t: 'commands:list', commands: saved}).catch(() => undefined);
+      }
+    });
+    this.emitEvent({type: 'commands:updated', commands: saved});
+    this.log(`Lista de comandos sincronizada: ${saved.length} item(ns)`);
+    return saved;
+  }
+
+  /* ---------------- mídia ---------------- */
+
+  async mediaState() {
+    const state = await system.mediaState();
+    this.emitEvent({type: 'media:state', state});
+    return state;
+  }
+
 }
 
 module.exports = {LanService};

@@ -337,4 +337,19 @@ public class Pad2PSConnectPlugin extends Plugin {
             c.resolve();
         });
     }
+
+    /* ---------------- barramento de módulos ---------------- */
+
+    @PluginMethod
+    public void getModules(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.modules())));
+    }
+
+    @PluginMethod
+    public void setModules(PluginCall call) {
+        runAsync(call, c -> {
+            JSONObject partial = call.getObject("modules");
+            c.resolve(toJSObject(engine.setModules(partial)));
+        });
+    }
 }

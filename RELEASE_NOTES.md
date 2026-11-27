@@ -1,83 +1,49 @@
-## Português (Brasil) — v1.0.2
+# Pad2PS Connect 1.0.3
 
-### Pareamento
-- O código de 6 dígitos **não é mais gerado nem exibido antes da conexão**: o Dispositivo A precisa abrir TCP
-  real na porta `1716` com o IP do Dispositivo B e receber `pair_request_ack`. Se a conexão falhar, o app
-  mostra um erro claro de rede/firewall em vez de um código inútil.
-- O Dispositivo B abre o **modal de solicitação em primeiro plano** ao receber `pair_request`, junto de uma
-  **notificação do sistema** — "Dispositivo *X* deseja parear — Código: 123 456" — com botões **Aceitar** e
-  **Recusar**. O código é o mesmo nos dois aparelhos, derivado do handshake daquela sessão única.
-- Se já existir uma solicitação pendente do mesmo aparelho, tocar em "Parear" reabre essa solicitação em vez
-  de iniciar uma segunda sessão.
-- Removidos o PIN de sessão e o campo `sessionPin` dos anúncios UDP, do `hello` e do QR Code.
+Os 11 módulos deixam de ser apenas interface: cada pacote agora carrega `id` e `module`, executa o efeito
+real no aparelho remoto e volta com **ACK** (`ok`, `result`, `error`) para a interface.
 
-### QR Code
-- O QR agora carrega o **IP real da interface Wi-Fi** (nunca `127.0.0.1` nem bridges virtuais como `docker0`),
-  a porta TCP ativa, `deviceId`, `deviceName` e um `pairToken` de sessão: escanear conclui o pareamento
-  automaticamente.
-- **Leitor nativo no Android** (CameraX + ZXing) com permissão `CAMERA` em tempo de execução; o leitor por
-  `getUserMedia` + jsQR continua como fallback no Desktop.
+## O que passou a funcionar de verdade
 
-### Android
-- Permissões e serviços dos 11 módulos revisados: rede/Wi-Fi/multicast/`NEARBY_WIFI_DEVICES`
-  (`neverForLocation`), notificações, telefone/chamadas, SMS/contatos, mídia por versão,
-  `MANAGE_EXTERNAL_STORAGE` e localização.
-- Relatórios **`.txt` e `.pdf`** agora são gravados de verdade em `Downloads/Pad2PS-Connect` via
-  `MediaStore.Downloads` (PDF 1.4 gerado no app, sem diálogo de impressão). Arquivos recebidos continuam
-  indo para a mesma pasta.
-- Novos componentes: `QrScannerActivity`, `QrScanBridge` e `PairingActionReceiver`.
+- **Ping & alarme:** latência real e alarme audível no PC (WAV por `paplay`/`pw-play`/`aplay`, parando sozinho).
+- **Comandos de terminal:** shell real no Desktop (`/bin/sh -lc`, `cmd /c` no Windows) com código de saída,
+  `stdout` e `stderr` retornando ao celular e aparecendo em toast + logs de rede.
+- **Clipboard:** escrita no clipboard real (`electron.clipboard`, `wl-copy`) com auto-sync a cada 1,5 s.
+- **Arquivos e links:** transferência em stream (32 KiB + SHA-256) para `Downloads/Pad2PS Connect` e abertura de
+  URLs no navegador padrão (`shell.openExternal` / `Intent.ACTION_VIEW`).
+- **Mídia:** MPRIS via `playerctl` (play/pause/next/prev/seek/volume/mute) e `AudioManager.dispatchMediaKeyEvent` no Android.
+- **Notificações e chamadas:** notificação nativa no PC com o texto do Android e pausa automática da mídia ao tocar chamada.
+- **SMS:** envio real pelo `SmsManager` no Android (permissão `SEND_SMS`, com erro explícito quando negada).
+- **Ficha técnica:** dados reais de bateria, CPU, RAM, GPU, disco e IP dos dois lados.
+- **Entrada remota:** `ydotool`/`wtype` no Wayland, `xdotool` no X11 e SendKeys no Windows.
+- **Automações:** regras avaliadas no processo principal (chamada recebida, bateria < 15%, sessão conectada, arquivo recebido).
+- **Gerenciamento de módulos:** estado persistido no backend e gate real — pacote de módulo desativado é recusado
+  com `module_disabled` nos dois sentidos.
 
-### Desktop
-- Notificação nativa de pareamento no Linux com o código e a janela trazida para o primeiro plano.
-- Relatórios `.txt`/`.pdf` gravados em `Downloads/Pad2PS Connect`.
-- Porta TCP padrão passou de `1717` para `1716` (mesma porta do UDP de descoberta).
+## Correções de barramento
 
----
+- TCP passa a usar a mesma porta **1716** do UDP de descoberta também no Android (antes 1717).
+- `input`, `shortcut`, `media`, `command`, `sms` e `slide` eram registrados como "disponível apenas no Desktop"
+  e descartados no Android; agora são roteados para o motor nativo com ACK.
+- Ações não suportadas numa plataforma respondem erro explícito (`commands_not_supported_on_android`,
+  `sms_requires_phone`, `input_not_supported_on_android`) em vez de silêncio.
 
-## English — v1.0.2
+## Testes
 
-### Pairing
-- The 6-digit code is **no longer generated or shown before a real connection**: Device A must open a TCP
-  connection on port `1716` to Device B's IP and receive `pair_request_ack`. Failed connections now surface a
-  clear network/firewall error instead of a useless code.
-- Device B opens the **foreground pairing request modal** on `pair_request` and posts a **system
-  notification** — "Device *X* wants to pair — Code: 123 456" — with **Accept** and **Reject** actions. Both
-  devices show the same code derived from that single session's handshake.
-- If a request from the same device is already pending, tapping "Pair" reopens it instead of starting a second
-  session.
-- Removed the session PIN and `sessionPin` field from UDP announces, `hello` and the QR Code.
-
-### QR Code
-- The QR Code now carries the **real Wi-Fi interface IP** (never `127.0.0.1` or virtual bridges such as
-  `docker0`), the active TCP port, `deviceId`, `deviceName` and a session `pairToken`, so scanning finishes
-  pairing automatically.
-- **Native Android scanner** (CameraX + ZXing) requesting `CAMERA` at runtime; the `getUserMedia` + jsQR
-  scanner remains as the desktop fallback.
-
-### Android
-- Permissions and services for all 11 modules reviewed: network/Wi-Fi/multicast/`NEARBY_WIFI_DEVICES`
-  (`neverForLocation`), notifications, phone/calls, SMS/contacts, version-aware media permissions,
-  `MANAGE_EXTERNAL_STORAGE` and location.
-- **`.txt` and `.pdf` reports** are now really written to `Downloads/Pad2PS-Connect` through
-  `MediaStore.Downloads` (PDF 1.4 generated in-app, no print dialog). Received files land in the same folder.
-- New components: `QrScannerActivity`, `QrScanBridge` and `PairingActionReceiver`.
-
-### Desktop
-- Native Linux pairing notification including the code, with the window brought to the foreground.
-- `.txt`/`.pdf` reports written to `Downloads/Pad2PS Connect`.
-- Default TCP port moved from `1717` to `1716` (same port as UDP discovery).
+`node scripts/test-lan-modules.mjs` sobe dois serviços reais, pareia por SAS e valida os 11 módulos (24 verificações).
 
 ---
 
-### Downloads / Assets
+# Pad2PS Connect 1.0.3 (English)
 
-| Arquivo | Plataforma |
-|---|---|
-| `Pad2PS-Connect-1.0.2-x86_64.AppImage` | Linux (portátil) |
-| `Pad2PS-Connect-1.0.2-amd64.deb` | Debian/Ubuntu |
-| `Pad2PS-Connect-1.0.2-x86_64.rpm` | Fedora/openSUSE |
-| `Pad2PS-Connect-1.0.2-x86_64.flatpak` | Flatpak (usuário) |
-| `Pad2PS-Connect-1.0.2-Setup.exe` | Windows (instalador) |
-| `Pad2PS-Connect-1.0.2-Portable.exe` | Windows (portátil) |
-| `Pad2PS-Connect-1.0.2-Android.apk` | Android (instalação direta) |
-| `Pad2PS-Connect-1.0.2-Android.aab` | Android App Bundle |
+All 11 modules now act on the remote device instead of only changing the UI: every packet carries `id` and
+`module`, the peer executes the real effect and answers with an **ACK** (`ok`, `result`, `error`).
+
+Highlights: audible PC alarm, real shell execution with stdout/stderr, real clipboard sync, streamed file
+transfers to Downloads, MPRIS playback control, Android notifications mirrored as native desktop notifications
+with media pause on incoming calls, real SMS sending with permission status, real hardware specs, remote input
+(ydotool/wtype/xdotool/SendKeys), context automations executed natively and a hard module gate that refuses
+packets of disabled modules with `module_disabled`.
+
+Android now uses TCP **1716** as well, and previously dropped action frames are routed to the native engine with
+ACKs instead of being logged as "desktop only".

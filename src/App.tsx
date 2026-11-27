@@ -163,10 +163,12 @@ export default function App() {
   // Keep localStorage synced when automations, commands, plugins, or general settings change
   useEffect(() => {
     connectService.saveAutomations(automationRules);
+    void connectService.syncAutomations(automationRules);
   }, [automationRules]);
 
   useEffect(() => {
     connectService.saveRemoteCommands(commands);
+    void connectService.syncCommands(commands);
   }, [commands]);
 
   useEffect(() => {
@@ -219,6 +221,42 @@ export default function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
   }, []);
+
+  // Resultados reais dos módulos (ACK, stdout de comandos, estado de mídia)
+  useEffect(() => {
+    return connectService.subscribe((event) => {
+      switch (event.type) {
+        case 'modules:updated':
+          setEnabledPlugins(event.plugins);
+          break;
+        case 'command:result': {
+          const firstLine = (event.stdout || event.stderr || '').trim().split('\n')[0] ?? '';
+          pushToast(
+            event.ok ? t.toasts.remoteCommandTitle : t.toasts.remoteCommandFailedTitle,
+            firstLine.slice(0, 90) || `exit ${event.code}`,
+            event.ok ? 'success' : 'danger'
+          );
+          break;
+        }
+        case 'action:ack':
+          if (!event.ok) {
+            pushToast(
+              t.toasts.remoteActionBlockedTitle,
+              event.error === 'module_disabled'
+                ? t.toasts.remoteActionModuleDisabled
+                : event.error,
+              'warning'
+            );
+          }
+          break;
+        case 'media:state':
+          setMedia((prev) => ({...prev, ...event.state}));
+          break;
+        default:
+          break;
+      }
+    });
+  }, [pushToast, t]);
 
   // Eventos reais da rede local (descoberta, pareamento, transferências, specs)
   useEffect(() => {
@@ -562,10 +600,10 @@ export default function App() {
 
   // Plugin toggles
   const handleTogglePlugin = (pluginId: PluginId) => {
-    setEnabledPlugins((prev) => ({
-      ...prev,
-      [pluginId]: !prev[pluginId],
-    }));
+    const next = !enabledPlugins[pluginId];
+    setEnabledPlugins((prev) => ({...prev, [pluginId]: next}));
+    // O gate real fica no backend: pacotes do módulo desativado passam a ser recusados.
+    void connectService.setModuleEnabled(pluginId, next);
   };
 
   const handleEnableAllPlugins = () => {
@@ -581,6 +619,9 @@ export default function App() {
       fileBrowser: true,
       automations: true,
       deviceSpecs: true,
+    });
+    (Object.keys(enabledPlugins) as PluginId[]).forEach((pluginId) => {
+      void connectService.setModuleEnabled(pluginId, true);
     });
     pushToast(t.toasts.allModulesEnabled, undefined, 'success');
   };

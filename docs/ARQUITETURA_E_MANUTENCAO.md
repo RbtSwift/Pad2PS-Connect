@@ -138,3 +138,60 @@ App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo ar
 5. Copie o APK/AAB para `android/artifacts/`, publique a release com os 8 assets e anuncie no Discord.
 6. Teste em aparelho real: pareamento (mesmo código nos dois), recusa, QR, notificações e gravação em
    `Downloads/Pad2PS-Connect`.
+
+## Barramento de módulos e formato dos pacotes (1.0.3)
+
+Toda mensagem de controle é **uma linha JSON** cifrada com AES-256-GCM (`{enc:1, iv, tag, data}`)
+sobre a sessão TCP autenticada por ECDH + código SAS. A partir da 1.0.3 nenhuma ação fica só na UI:
+cada quadro leva `id` e `module`, o par remoto executa o efeito real e responde com um ACK.
+
+| Campo | Descrição |
+|---|---|
+| `t` | tipo do quadro (`command`, `media`, `clipboard`, `file:offer`, ...) |
+| `id` | identificador curto da ação, devolvido no ACK |
+| `module` | módulo responsável (`commands`, `media`, `files`, `clipboard`, ...) |
+
+Resposta padrão (sempre enviada, inclusive em caso de recusa):
+
+```json
+{"t":"ack","id":"a-1732...-9f2c","module":"commands","action":"command",
+ "ok":true,"result":{"code":0,"stdout":"pad2ps-ok","stderr":""},"error":""}
+```
+
+Envio de arquivos continua em `file:offer` → `file:accept` → `file:chunk` (base64, 32 KiB) →
+`file:end` (SHA-256), com gravação em `Downloads/Pad2PS Connect`.
+
+### Quadros por módulo
+
+| Módulo | Quadros | Efeito real / resultado no ACK |
+|---|---|---|
+| `findDevice` | `ping` / `pong`, `alarm`, `alarm:stop` | Latência medida na sessão; alarme audível gerado em WAV e tocado por `paplay`/`pw-play`/`aplay` no PC e `AlarmPlayer` no Android |
+| `commands` | `command` | Shell real (`/bin/sh -lc` no Linux, `cmd /c` no Windows) com `result: {code, stdout, stderr}` |
+| `clipboard` | `clipboard` | Escrita no clipboard real (`electron.clipboard`, `wl-copy`) e no `ClipboardManager`; auto-sync a cada 1,5 s |
+| `files` | `file:*`, `url`, `filedownload` | Stream direto do disco, gravação em Downloads e `shell.openExternal` / `Intent.ACTION_VIEW` |
+| `media` | `media`, `media:state` | `playerctl`/MPRIS no PC (`play/pause/next/prev/seek/volume/mute`) e `AudioManager.dispatchMediaKeyEvent` no Android |
+| `notifications` | `notification`, `call` | `NotificationListenerService` → notificação nativa no PC; ao tocar chamada a mídia é pausada |
+| `sms` | `sms` | `SmsManager` no Android (permissão `SEND_SMS`); no PC o ACK devolve `sms_requires_phone` |
+| `specs` | `specs:request`, `specs` | `upower`/`/sys/class/power_supply`, CPU/RAM/GPU/disco/IP no PC; `BatteryManager` + specs no Android |
+| `input` | `input`, `shortcut`, `slide` | `ydotool`/`wtype` (Wayland), `xdotool` (X11) e SendKeys (Windows); no Android o ACK devolve `input_not_supported_on_android` |
+| `automations` | (local) | Regras avaliadas no backend com ação real (`pause_media`, `desktop_alert`, `sync_clipboard`, `mute_volume`, `open_launcher`) |
+| `moduleManager` | `module:state` | Estado ativo/inativo propagado e aplicado dos dois lados |
+
+### Gate de módulos
+
+`module:state` (`{"commands": true, "media": false, ...}`) é enviado no `ready` e a cada alteração.
+Pacote de módulo desativado recebe `{"ok":false,"error":"module_disabled"}` e **nada** é executado;
+no envio a UI já falha com o mesmo código. A origem é `settings.modules` em `lan-identity.json`
+(Desktop) e `SharedPreferences.modules` (Android).
+
+### Automações
+
+Gatilhos: `wifi_connected` (sessão estabelecida), `call_received`, `battery_below_15`, `file_received`.
+Ações: `pause_media`, `desktop_alert`, `sync_clipboard`, `mute_volume`, `open_launcher`. As regras ficam em
+`lan-identity.json -> automations` e são avaliadas no processo principal, não na interface.
+
+### Teste do barramento
+
+```bash
+node scripts/test-lan-modules.mjs   # dois LanService reais em TCP 1716, 24 verificações
+```

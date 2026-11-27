@@ -1,7 +1,7 @@
 {
   "name": "pad2ps-connect-desktop",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "main": "electron-main.cjs",
   "description": "Pad2PS Connect — integração em rede local entre PC e Android",
   "author": {

@@ -12,7 +12,7 @@ export const PROTOCOL_VERSION = 1;
 export const APP_ID = 'com.rbtswift.pad2psconnect';
 export const SERVICE_NAME = 'Pad2PS Connect';
 
-export const TCP_DEFAULT_PORT = 1717;
+export const TCP_DEFAULT_PORT = 1716;
 
 export type NativeDeviceKind = 'phone' | 'desktop' | 'laptop' | 'tablet';
 
@@ -60,9 +60,54 @@ export interface BridgeSpecs {
   };
 }
 
+export interface BridgeMediaState {
+  status: string;
+  playing?: boolean;
+  title: string;
+  artist: string;
+  album?: string;
+  positionSec: number;
+  durationSec: number;
+  volume: number;
+  muted: boolean;
+  player?: string;
+}
+
 export type BridgeEvent =
   | {type: 'device'; device: BridgeDevice}
   | {type: 'device:lost'; id: string}
+  | {
+      type: 'action:ack';
+      module: string;
+      action: string;
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+      device?: BridgeDevice;
+    }
+  | {
+      type: 'command:result';
+      command: string;
+      code: number;
+      stdout: string;
+      stderr: string;
+      ok: boolean;
+      device?: BridgeDevice;
+    }
+  | {type: 'media:state'; state: BridgeMediaState | null}
+  | {type: 'media:control'; action: string; value?: number; ok: boolean}
+  | {type: 'modules:updated'; modules: Record<string, boolean>}
+  | {type: 'modules:remote'; modules: Record<string, boolean>}
+  | {type: 'module:blocked'; module: string}
+  | {
+      type: 'automation:triggered';
+      ruleId?: string;
+      triggerKey: string;
+      actionKey: string;
+      ok: boolean;
+    }
+  | {type: 'commands:updated'; commands: unknown[]}
+  | {type: 'automations:updated'; rules: unknown[]}
   | {type: 'pairing:incoming'; device: BridgeDevice; code?: string}
   | {type: 'pairing:accepted'; device: BridgeDevice}
   | {type: 'pairing:rejected'; device: BridgeDevice; reason?: string}
@@ -156,7 +201,15 @@ export interface LanBridge {
     kind: 'clipboard' | 'url' | 'input' | 'command' | 'media' | 'shortcut' | 'slide' | 'sms' | 'filedownload';
     text?: string;
     value?: number;
-  }): Promise<void>;
+  }): Promise<{ok: boolean; module?: string; result?: unknown; error?: string}>;
+  /** Estado autoritativo dos módulos no backend (Desktop/Android). */
+  getModules?(): Promise<Record<string, boolean> | {modules: Record<string, boolean>}>;
+  setModules?(opts: {modules: Record<string, boolean>}): Promise<Record<string, boolean>>;
+  getAutomations?(): Promise<unknown[]>;
+  setAutomations?(opts: {rules: unknown[]}): Promise<unknown[]>;
+  getCommands?(): Promise<unknown[]>;
+  setCommands?(opts: {commands: unknown[]}): Promise<unknown[]>;
+  mediaState?(): Promise<BridgeMediaState>;
   getLocalSpecs(): Promise<BridgeSpecs>;
   requestRemoteSpecs(opts: {deviceId: string}): Promise<BridgeSpecs | null>;
   startClipboardSync(opts: {enabled: boolean}): Promise<void>;

@@ -20,6 +20,7 @@ import {
   type DeviceSpecs,
   type GeneralSettings,
   type HostMachineInfo,
+  type MediaTrackState,
   type NetworkLogEntry,
   type PluginId,
   type RemoteCommand,
@@ -31,6 +32,7 @@ import type {
   BridgeDevice,
   BridgeEvent,
   BridgeFilePayload,
+  BridgeMediaState,
   BridgeSpecs,
   LanBridge,
 } from './lanProtocol';
@@ -98,7 +100,26 @@ export type ConnectServiceEvent =
   | {type: 'specs:local_requested'; specs: DeviceSpecs}
   | {type: 'specs:remote_requested'; target: Device | null; specs: DeviceSpecs | null}
   | {type: 'log:added'; entry: NetworkLogEntry}
-  | {type: 'logs:cleared'};
+  | {type: 'logs:cleared'}
+  | {
+      type: 'action:ack';
+      module: string;
+      ok: boolean;
+      error?: string;
+      result?: unknown;
+    }
+  | {
+      type: 'command:result';
+      command: string;
+      code: number;
+      stdout: string;
+      stderr: string;
+      ok: boolean;
+    }
+  | {type: 'media:state'; state: MediaTrackState}
+  | {type: 'module:blocked'; module: string}
+  | {type: 'modules:updated'; plugins: Record<PluginId, boolean>}
+  | {type: 'automation:triggered'; triggerKey: string; actionKey: string; ok: boolean};
 
 export type ConnectServiceListener = (event: ConnectServiceEvent) => void;
 
@@ -342,6 +363,7 @@ class ConnectService {
           }`
         );
         await this.refreshInitialState();
+        await this.syncModulesFromBridge();
       } catch (error) {
         this.addLog(`Falha ao iniciar serviço local: ${(error as Error).message}`);
         this.emit({type: 'bridge:state', available: false, kind: 'none'});
@@ -512,6 +534,42 @@ class ConnectService {
       }
       case 'log':
         this.addLog(event.message);
+        break;
+      case 'command:result': {
+        const output = (event.stdout || event.stderr || '').trim().slice(0, 400);
+        this.addLog(
+          `Comando remoto "${event.command}" → exit ${event.code}${output ? `: ${output}` : ''}`
+        );
+        this.emit({
+          type: 'command:result',
+          command: event.command,
+          code: event.code,
+          stdout: event.stdout,
+          stderr: event.stderr,
+          ok: event.ok,
+        });
+        break;
+      }
+      case 'action:ack': {
+        if (event.ok === false) {
+          this.addLog(`Ação do módulo ${event.module} recusada: ${event.error || 'erro'}`);
+        }
+        this.emit({type: 'action:ack', module: event.module, ok: event.ok, error: event.error, result: event.result});
+        break;
+      }
+      case 'media:state':
+        this.emitMediaState(event.state);
+        break;
+      case 'modules:updated':
+        this.applyModules(event.modules);
+        break;
+      case 'module:blocked':
+        this.addLog(`Pacote do módulo ${event.module} recusado: módulo desativado.`);
+        this.emit({type: 'module:blocked', module: event.module});
+        break;
+      case 'automation:triggered':
+        this.addLog(`Automação ${event.triggerKey} → ${event.actionKey}: ${event.ok ? 'executada' : 'falhou'}`);
+        this.emit({type: 'automation:triggered', triggerKey: event.triggerKey, actionKey: event.actionKey, ok: event.ok});
         break;
       case 'error':
         this.addLog(`Erro: ${event.message}`);
@@ -1027,6 +1085,25 @@ class ConnectService {
     }
     void this.bridge
       .sendText({deviceId: target.id, kind, text, value})
+      .then((ack) => {
+        if (!ack) return;
+        if (ack.ok === false) {
+          this.addLog(
+            `Ação "${kind}" recusada por ${target.name}: ${
+              ack.error === 'module_disabled'
+                ? 'módulo desativado no outro dispositivo'
+                : ack.error || 'erro desconhecido'
+            }`
+          );
+          this.emit({
+            type: 'action:ack',
+            module: ack.module ?? kind,
+            ok: false,
+            error: ack.error,
+            result: ack.result,
+          });
+        }
+      })
       .catch((error: Error) => {
         this.addLog(`Falha ao enviar "${kind}" para ${target.name}: ${error.message}`);
       });
@@ -1074,6 +1151,123 @@ class ConnectService {
   downloadRemoteFile(target: Device | null, entry: RemoteFsEntry, fullPath: string): void {
     this.emit({type: 'sftp:download', target, entry, fullPath});
     this.dispatchText(target, 'filedownload', fullPath);
+  }
+
+  /* ---- Módulos (estado autoritativo no backend nativo) ---- */
+
+  /** PluginId da interface -> módulo do protocolo LAN. */
+  private static readonly MODULE_BY_PLUGIN: Record<PluginId, string> = {
+    fileTransfer: 'files',
+    clipboard: 'clipboard',
+    touchpad: 'input',
+    mediaControl: 'media',
+    notifications: 'notifications',
+    sms: 'sms',
+    remoteCommands: 'commands',
+    presentation: 'input',
+    fileBrowser: 'files',
+    automations: 'automations',
+    deviceSpecs: 'specs',
+  };
+
+  /** Ativa/desativa um módulo no backend; o gate vale para pacotes recebidos e enviados. */
+  async setModuleEnabled(pluginId: PluginId, enabled: boolean): Promise<void> {
+    const moduleId = ConnectService.MODULE_BY_PLUGIN[pluginId];
+    const local = {...this.loadEnabledPlugins(), [pluginId]: enabled};
+    this.saveEnabledPlugins(local);
+    if (!moduleId) return;
+    if (!this.bridge || !this.started || typeof this.bridge.setModules !== 'function') {
+      this.addLog(
+        `Bridge sem controle de módulos: "${pluginId}" ficou salvo apenas nesta interface.`
+      );
+      return;
+    }
+    try {
+      const modules = await this.bridge.setModules({modules: {[moduleId]: enabled}});
+      this.applyModules(modules);
+      this.addLog(`Módulo ${moduleId} ${enabled ? 'ativado' : 'desativado'} no barramento LAN.`);
+    } catch (error) {
+      this.addLog(`Falha ao alterar o módulo ${moduleId}: ${(error as Error).message}`);
+    }
+  }
+
+  private applyModules(modules: Record<string, boolean> | null | undefined): void {
+    if (!modules || typeof modules !== 'object') return;
+    const next = {...this.loadEnabledPlugins()};
+    let changed = false;
+    (Object.entries(ConnectService.MODULE_BY_PLUGIN) as Array<[PluginId, string]>).forEach(
+      ([pluginId, moduleId]) => {
+        const value = modules[moduleId];
+        if (typeof value === 'boolean' && next[pluginId] !== value) {
+          next[pluginId] = value;
+          changed = true;
+        }
+      }
+    );
+    if (!changed) return;
+    this.saveEnabledPlugins(next);
+    this.emit({type: 'modules:updated', plugins: next});
+  }
+
+  private async syncModulesFromBridge(): Promise<void> {
+    if (!this.bridge || typeof this.bridge.getModules !== 'function') return;
+    try {
+      const raw = await this.bridge.getModules();
+      const modules =
+        raw && typeof raw === 'object' && 'modules' in raw
+          ? (raw as {modules: Record<string, boolean>}).modules
+          : (raw as Record<string, boolean>);
+      this.applyModules(modules);
+    } catch (error) {
+      this.addLog(`Falha ao ler os módulos do backend: ${(error as Error).message}`);
+    }
+  }
+
+  /** Envia as regras de automação para o backend, que as avalia e executa. */
+  async syncAutomations(rules: AutomationRule[]): Promise<void> {
+    if (!this.bridge || !this.started || typeof this.bridge.setAutomations !== 'function') return;
+    try {
+      await this.bridge.setAutomations({rules});
+      this.addLog(`Automações sincronizadas com o backend: ${rules.filter((r) => r.enabled).length} ativa(s).`);
+    } catch (error) {
+      this.addLog(`Falha ao sincronizar automações: ${(error as Error).message}`);
+    }
+  }
+
+  /** Sincroniza a lista de comandos cadastrados com o backend (executados no shell real). */
+  async syncCommands(commands: RemoteCommand[]): Promise<void> {
+    if (!this.bridge || !this.started || typeof this.bridge.setCommands !== 'function') return;
+    try {
+      await this.bridge.setCommands({commands});
+    } catch (error) {
+      this.addLog(`Falha ao sincronizar comandos: ${(error as Error).message}`);
+    }
+  }
+
+  /** Lê o estado real de reprodução (MPRIS no Linux, MediaSession no Android). */
+  async refreshMediaState(): Promise<void> {
+    if (!this.bridge || typeof this.bridge.mediaState !== 'function') return;
+    try {
+      const state = await this.bridge.mediaState();
+      this.emitMediaState(state);
+    } catch (error) {
+      this.addLog(`Falha ao ler o estado de mídia: ${(error as Error).message}`);
+    }
+  }
+
+  private emitMediaState(state: BridgeMediaState | null): void {
+    if (!state) return;
+    const mapped: MediaTrackState = {
+      title: state.title || '',
+      artist: state.artist || '',
+      source: state.player || state.album || '',
+      durationSec: Math.round(state.durationSec || 0),
+      positionSec: Math.round(state.positionSec || 0),
+      isPlaying: Boolean(state.playing) || /playing/i.test(String(state.status || '')),
+      volume: Math.round(Number(state.volume) || 0),
+      muted: Boolean(state.muted),
+    };
+    this.emit({type: 'media:state', state: mapped});
   }
 
   /* ---- Device specifications ---- */

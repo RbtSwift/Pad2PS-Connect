@@ -25,6 +25,14 @@ contextBridge.exposeInMainWorld('pad2psConnect', {
   writeClipboard: invoke('lan:writeClipboard'),
   openDownloads: invoke('lan:openDownloads'),
   saveReport: invoke('lan:saveReport'),
+  /* Barramento de módulos (estado autoritativo no processo principal). */
+  getModules: invoke('lan:getModules'),
+  setModules: invoke('lan:setModules'),
+  getAutomations: invoke('lan:getAutomations'),
+  setAutomations: invoke('lan:setAutomations'),
+  getCommands: invoke('lan:getCommands'),
+  setCommands: invoke('lan:setCommands'),
+  mediaState: invoke('lan:mediaState'),
   onEvent: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('pad2ps:event', handler);

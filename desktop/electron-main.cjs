@@ -2,7 +2,10 @@
 
 /**
  * Processo principal do Pad2PS Connect (Desktop Linux/Windows).
- * Sobe a camada de rede local e expõe via IPC para a interface React.
+ *
+ * Sobe a camada de rede local (`desktop/lan`) e expõe via IPC para a interface React.
+ * Também injeta no serviço os efeitos que dependem do Electron: notificação nativa,
+ * clipboard real, abertura de URL no navegador padrão e abertura do Launcher.
  */
 
 const {app, BrowserWindow, ipcMain, clipboard, shell, screen, Notification} = require('electron');
@@ -60,33 +63,60 @@ function saveReport(payload) {
   return {ok: true, path: destination};
 }
 
+/** Abre o Pad2PS Launcher instalado (RPM em /opt) ou a release oficial. */
+function openLauncher() {
+  const candidates = [
+    '/opt/Pad2PS Launcher/pad2ps-launcher',
+    '/usr/lib/pad2ps-launcher/pad2ps-launcher',
+    '/usr/bin/pad2ps-launcher',
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (found) {
+    void shell.openPath(found).catch(() => undefined);
+    return;
+  }
+  void shell.openExternal('https://github.com/RbtSwift/Pad2PS-Launcher/releases/latest').catch(() => undefined);
+}
+
 function createService() {
-  service = new LanService({userDataDir: app.getPath('userData'), downloadsDir: downloadsFolder()});
+  service = new LanService({
+    userDataDir: app.getPath('userData'),
+    downloadsDir: downloadsFolder(),
+    host: {
+      notify,
+      readClipboard: () => clipboard.readText(),
+      writeClipboard: (text) => {
+        const value = String(text || '');
+        clipboard.writeText(value);
+        lastClipboardText = value;
+      },
+      openUrl: (url) => {
+        if (/^https?:\/\//i.test(String(url || ''))) {
+          void shell.openExternal(url).catch(() => undefined);
+        }
+      },
+      openLauncher,
+    },
+  });
 
   service.on('event', (event) => {
     switch (event.type) {
-      case 'clipboard':
-        lastClipboardText = event.text;
-        clipboard.writeText(event.text);
-        break;
-      case 'url':
-        if (/^https?:\/\//i.test(event.url)) void shell.openExternal(event.url).catch(() => undefined);
-        break;
       case 'file:received':
         notify('Pad2PS Connect', `Arquivo recebido: ${event.name}`);
         break;
-      case 'alarm':
-        notify('Pad2PS Connect', `Alarme remoto${event.device ? ` de ${event.device.name}` : ''}`);
-        break;
       case 'pairing:incoming': {
-        const code = event.code || event.device.pin || '';
+        const code = event.code || (event.device && event.device.pin) || '';
         notify(
           'Solicitação de pareamento',
-          `Dispositivo ${event.device.name} deseja parear — Código: ${code || 'aguardando'}`
+          `Dispositivo ${event.device ? event.device.name : ''} deseja parear — Código: ${
+            code || 'aguardando'
+          }`
         );
         focusWindow();
         break;
       }
+      case 'module:blocked':
+        break;
       default:
         break;
     }
@@ -95,6 +125,7 @@ function createService() {
 
   clipboardTimer = setInterval(() => {
     if (!service || !service.clipboardSyncEnabled || !service.hasReadySessions()) return;
+    if (!service.isModuleEnabled('clipboard')) return;
     const text = clipboard.readText();
     if (text && text !== lastClipboardText) {
       lastClipboardText = text;
@@ -131,6 +162,13 @@ const handlers = {
   },
   'lan:openDownloads': () => shell.openPath(downloadsFolder()),
   'lan:saveReport': (options) => saveReport(options || {}),
+  'lan:getModules': () => service.getModules(),
+  'lan:setModules': (options) => service.setModules((options && options.modules) || options || {}),
+  'lan:getAutomations': () => service.getAutomations(),
+  'lan:setAutomations': (options) => service.setAutomations((options && options.rules) || []),
+  'lan:getCommands': () => service.getCommands(),
+  'lan:setCommands': (options) => service.setCommands((options && options.commands) || []),
+  'lan:mediaState': () => service.mediaState(),
 };
 
 function registerIpc() {

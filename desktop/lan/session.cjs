@@ -12,6 +12,7 @@ const crypto = require('crypto');
 
 const {NET} = require('./protocol.cjs');
 const c = require('./crypto.cjs');
+const {ACTION_TYPES} = require('./modules.cjs');
 
 const MAX_BUFFER = 4 * 1024 * 1024;
 
@@ -43,6 +44,8 @@ class LanSession extends EventEmitter {
     this.mode = options.mode === 'pair' ? 'pair' : 'trusted';
     this.targetId = options.targetId || '';
     this.pairToken = typeof options.pairToken === 'string' ? options.pairToken : '';
+    this.moduleGate =
+      typeof options.isModuleEnabled === 'function' ? options.isModuleEnabled : () => true;
     this.log = options.log || (() => {});
 
     this.remote = null;
@@ -61,6 +64,8 @@ class LanSession extends EventEmitter {
     this.incoming = new Map();
     this.outgoing = new Map();
     this.pingWaiters = new Map();
+    /** ACKs pendentes de ações enviadas (id -> {resolve, reject, timer}). */
+    this.actionWaiters = new Map();
 
     this.handshakeTimer = setTimeout(() => {
       if (!this.isReady) this.destroy(new Error('Tempo esgotado no handshake'));
@@ -494,6 +499,42 @@ class LanSession extends EventEmitter {
   handleMessage(message) {
     if (!message || typeof message !== 'object') return;
 
+    const actionId = typeof message.id === 'string' ? message.id : '';
+
+    if (message.t === 'ack') {
+      const waiter = this.actionWaiters.get(actionId);
+      if (!waiter) return;
+      this.actionWaiters.delete(actionId);
+      clearTimeout(waiter.timer);
+      const ack = {
+        id: actionId,
+        module: String(message.module || ''),
+        action: String(message.action || ''),
+        ok: message.ok !== false,
+        result: message.result ?? null,
+        error: message.error ? String(message.error) : '',
+      };
+      waiter.resolve(ack);
+      this.emit('ack', {...ack, device: this.remoteDevice()});
+      return;
+    }
+
+    if (message.t === 'module:state') {
+      this.emit('modules', {modules: message.modules || {}, device: this.remoteDevice()});
+      return;
+    }
+
+    // Ações executáveis no par: o serviço decide executar/recusar e responde com ACK.
+    if (ACTION_TYPES.has(message.t)) {
+      this.emit('action', {
+        id: actionId || `a-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        type: message.t,
+        message,
+        device: this.remoteDevice(),
+      });
+      return;
+    }
+
     switch (message.t) {
       case 'ping':
         void this.send({t: 'pong', id: message.id, ts: message.ts});
@@ -510,16 +551,17 @@ class LanSession extends EventEmitter {
       }
 
       case 'clipboard':
-        this.emit('clipboard', {text: String(message.text || ''), device: this.remoteDevice()});
+        this.emit('clipboard', {text: String(message.text || ''), id: actionId, device: this.remoteDevice()});
         break;
 
       case 'url':
-        this.emit('url', {url: String(message.url || ''), device: this.remoteDevice()});
+        this.emit('url', {url: String(message.url || ''), id: actionId, device: this.remoteDevice()});
         break;
 
       case 'alarm':
         this.emit('alarm', {
           durationMs: Number(message.durationMs) || 20000,
+          id: actionId,
           device: this.remoteDevice(),
         });
         break;
@@ -528,28 +570,8 @@ class LanSession extends EventEmitter {
         this.emit('alarm:stop', {device: this.remoteDevice()});
         break;
 
-      case 'input':
-        this.emit('input', {text: String(message.text || ''), device: this.remoteDevice()});
-        break;
-
-      case 'shortcut':
-        this.emit('shortcut', {action: String(message.action || ''), device: this.remoteDevice()});
-        break;
-
-      case 'media':
-        this.emit('media', {
-          action: String(message.action || ''),
-          value: Number(message.value) || 0,
-          device: this.remoteDevice(),
-        });
-        break;
-
-      case 'command':
-        this.emit('command', {command: String(message.command || ''), device: this.remoteDevice()});
-        break;
-
-      case 'sms':
-        this.emit('sms', {text: String(message.text || ''), device: this.remoteDevice()});
+      case 'media:state':
+        this.emit('media:state', {state: message.state || null, device: this.remoteDevice()});
         break;
 
       case 'notification':
@@ -567,10 +589,6 @@ class LanSession extends EventEmitter {
           number: String(message.number || ''),
           device: this.remoteDevice(),
         });
-        break;
-
-      case 'slide':
-        this.emit('slide', {value: Number(message.value) || 0, device: this.remoteDevice()});
         break;
 
       case 'specs:request':
@@ -623,6 +641,39 @@ class LanSession extends EventEmitter {
     }
   }
 
+  /**
+   * Envia uma ação para o par e aguarda o ACK do módulo remoto.
+   * @param {{type:string, module:string, fields?:object, timeoutMs?:number}} params
+   * @returns {Promise<{ok:boolean, module:string, result:any, error:string}>}
+   */
+  sendAction({type, module, fields = {}, timeoutMs = 12000}) {
+    if (!this.isReady || !this.key) {
+      return Promise.reject(new Error('Sessão ainda não autenticada'));
+    }
+    const id = `a-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const frame = {t: type, id, module, ...fields};
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.actionWaiters.delete(id);
+        reject(new Error('Tempo esgotado aguardando confirmação do módulo remoto'));
+      }, timeoutMs);
+      if (timer.unref) timer.unref();
+      this.actionWaiters.set(id, {resolve, reject, timer});
+      this.send(frame).catch((error) => {
+        clearTimeout(timer);
+        this.actionWaiters.delete(id);
+        reject(error);
+      });
+    });
+  }
+
+  /** Responde a uma ação recebida (ACK do módulo que executou). */
+  sendAck({id, module, action, ok = true, result = null, error = ''}) {
+    if (!this.isReady || !this.key) return Promise.resolve();
+    if (!id) return Promise.resolve();
+    return this.send({t: 'ack', id, module, action, ok, result, error}).catch(() => undefined);
+  }
+
   /* ---------------- ping ---------------- */
 
   ping(timeoutMs = 6000) {
@@ -648,6 +699,12 @@ class LanSession extends EventEmitter {
   onFileOffer(message) {
     const transferId = String(message.transferId || '');
     if (!transferId) return;
+
+    if (!this.moduleGate('files')) {
+      void this.send({t: 'file:reject', transferId, reason: 'Módulo de arquivos desativado'});
+      this.emit('log', 'Oferta de arquivo recusada: módulo de arquivos desativado');
+      return;
+    }
 
     const settings = this.store.settings;
     if (settings.autoAcceptFiles === 'never') {
@@ -867,6 +924,11 @@ class LanSession extends EventEmitter {
       waiter.reject(error || new Error('Sessão encerrada'));
     });
     this.pingWaiters.clear();
+    this.actionWaiters.forEach((waiter) => {
+      clearTimeout(waiter.timer);
+      waiter.reject(error || new Error('Sessão encerrada'));
+    });
+    this.actionWaiters.clear();
     try {
       this.socket.removeAllListeners('data');
       this.socket.destroy();

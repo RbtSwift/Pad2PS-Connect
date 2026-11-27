@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const {randomHex, fingerprintFromSecret} = require('./crypto.cjs');
+const {normalizeModules} = require('./modules.cjs');
 
 const FILE_NAME = 'lan-identity.json';
 
@@ -55,10 +56,19 @@ class LanStore {
             }))
         : [],
       settings: {
-        allowRemoteCommands: Boolean(state.settings && state.settings.allowRemoteCommands),
+        // Execução de shell remoto é o recurso do módulo Comandos: liberado por padrão
+        // (sessões são autenticadas por ECDH+SAS) e pode ser desligado explicitamente.
+        allowRemoteCommands:
+          state.settings && typeof state.settings.allowRemoteCommands === 'boolean'
+            ? state.settings.allowRemoteCommands
+            : true,
         autoAcceptFiles:
           state.settings && state.settings.autoAcceptFiles === 'never' ? 'never' : 'paired',
+        modules: normalizeModules(state.settings && state.settings.modules),
+        automations: Array.isArray(state.automations) ? state.automations : [],
       },
+      automations: Array.isArray(state.automations) ? state.automations : [],
+      commands: Array.isArray(state.commands) ? state.commands : [],
     };
   }
 
@@ -91,6 +101,39 @@ class LanStore {
   setSettings(partial) {
     this.state.settings = {...this.state.settings, ...partial};
     this.persist();
+  }
+
+  /** Estado ativo/inativo dos módulos (persistido, autoritativo no backend). */
+  get modules() {
+    const normalized = normalizeModules(this.state.settings.modules);
+    this.state.settings.modules = normalized;
+    return normalized;
+  }
+
+  setModules(partial) {
+    this.state.settings.modules = normalizeModules({...this.modules, ...(partial || {})});
+    this.persist();
+    return this.state.settings.modules;
+  }
+
+  get automations() {
+    return Array.isArray(this.state.automations) ? [...this.state.automations] : [];
+  }
+
+  setAutomations(rules) {
+    this.state.automations = Array.isArray(rules) ? rules : [];
+    this.persist();
+    return this.automations;
+  }
+
+  get commands() {
+    return Array.isArray(this.state.commands) ? [...this.state.commands] : [];
+  }
+
+  setCommands(commands) {
+    this.state.commands = Array.isArray(commands) ? commands : [];
+    this.persist();
+    return this.commands;
   }
 
   listPaired() {

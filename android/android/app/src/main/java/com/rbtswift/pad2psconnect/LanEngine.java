@@ -14,6 +14,9 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
+import android.media.AudioManager;
+import android.telephony.SmsManager;
+import android.view.KeyEvent;
 import android.provider.Settings;
 import android.telephony.PhoneStateListener;
 import android.telephony.TelephonyManager;
@@ -71,7 +74,7 @@ public class LanEngine implements LanSession.Host {
     private static final String APP_TAG = "Pad2PS-Connect";
     private static final int PROTOCOL_VERSION = 1;
     private static final int DISCOVERY_PORT = 1716;
-    private static final int DEFAULT_TCP_PORT = 1717;
+    private static final int DEFAULT_TCP_PORT = 1716;
     private static final long DEVICE_TTL_MS = 12_000L;
     private static final String PAIRING_CHANNEL = "pad2ps_pairing";
     private static final int PAIRING_NOTIFICATION_ID = 1716;
@@ -627,6 +630,265 @@ public class LanEngine implements LanSession.Host {
         emit(LanSession.event("device", "device", device));
         emit(LanSession.event("log", "message", "Sessão segura estabelecida com "
                 + device.optString("name") + " (" + device.optString("ip") + ")"));
+        try {
+            session.send(LanSession.event("module:state", "modules", modules()));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /* ---------------- módulos do barramento ---------------- */
+
+    private static final String MODULES_KEY = "modules";
+    private static final String[] MODULE_IDS = {
+            "findDevice", "commands", "clipboard", "files", "media", "notifications",
+            "sms", "specs", "input", "automations", "moduleManager"
+    };
+
+    /** Estado ativo/inativo dos módulos (persistido em SharedPreferences). */
+    public JSONObject modules() {
+        JSONObject stored = null;
+        try {
+            stored = new JSONObject(prefs.getString(MODULES_KEY, "{}"));
+        } catch (Exception ignored) {
+        }
+        JSONObject result = new JSONObject();
+        for (String id : MODULE_IDS) {
+            boolean enabled = stored == null || !stored.has(id) || stored.optBoolean(id, true);
+            try {
+                result.put(id, enabled);
+            } catch (Exception ignored) {
+            }
+        }
+        return result;
+    }
+
+    public synchronized JSONObject setModules(JSONObject partial) {
+        JSONObject next = modules();
+        if (partial != null) {
+            java.util.Iterator<String> keys = partial.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                try {
+                    next.put(key, partial.optBoolean(key, true));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        prefs.edit().putString(MODULES_KEY, next.toString()).apply();
+        for (LanSession session : sessions.values()) {
+            if (session.isReady()) {
+                try {
+                    session.send(LanSession.event("module:state", "modules", next));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        emit(LanSession.event("modules:updated", "modules", next));
+        return next;
+    }
+
+    private boolean moduleEnabled(String moduleId) {
+        if (moduleId == null || moduleId.isEmpty()) return true;
+        return modules().optBoolean(moduleId, true);
+    }
+
+    private static String moduleForType(String type) {
+        switch (type == null ? "" : type) {
+            case "command":
+                return "commands";
+            case "media":
+                return "media";
+            case "sms":
+                return "sms";
+            case "input":
+            case "shortcut":
+            case "slide":
+                return "input";
+            case "ping":
+            case "alarm":
+            case "alarm:stop":
+                return "findDevice";
+            case "notification":
+            case "call":
+                return "notifications";
+            default:
+                return "";
+        }
+    }
+
+    /** Executa a ação recebida do PC e responde com ACK (inclusive quando não é possível). */
+    @Override
+    public void onRemoteAction(LanSession session, String type, JSONObject message) {
+        final String id = message.optString("id");
+        final String module = moduleForType(type);
+        if (!moduleEnabled(module)) {
+            session.sendAck(id, module, type, false, null, "module_disabled");
+            emit(LanSession.event("log", "message", "Ação " + type + " recusada: módulo desativado"));
+            return;
+        }
+        try {
+            switch (type) {
+                case "media": {
+                    String action = message.optString("action", "playpause");
+                    JSONObject result = dispatchMedia(action, message.optDouble("value", 0));
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    emit(LanSession.event("media:control", "action", action));
+                    break;
+                }
+                case "slide": {
+                    boolean forward = message.optLong("value", 0) >= 0;
+                    JSONObject result = dispatchMedia(forward ? "next" : "prev", 0);
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    break;
+                }
+                case "sms": {
+                    JSONObject result = sendSmsText(message.optString("to", ""), message.optString("text", ""));
+                    session.sendAck(id, module, type, result.optBoolean("ok", false), result,
+                            result.optString("error", ""));
+                    break;
+                }
+                case "command": {
+                    session.sendAck(id, module, type, false, null, "commands_not_supported_on_android");
+                    emit(LanSession.event("log", "message",
+                            "Comando remoto não executado: shell remoto é recurso do Desktop."));
+                    break;
+                }
+                default: {
+                    session.sendAck(id, module, type, false, null, "input_not_supported_on_android");
+                    emit(LanSession.event("log", "message",
+                            "Entrada remota exige serviço de acessibilidade no Android."));
+                    break;
+                }
+            }
+        } catch (Exception error) {
+            session.sendAck(id, module, type, false, null, error.getMessage());
+        }
+    }
+
+    @Override
+    public void onModulesReceived(JSONObject modules) {
+        if (modules == null) return;
+        JSONObject current = modules();
+        java.util.Iterator<String> keys = modules.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            try {
+                current.put(key, modules.optBoolean(key, true));
+            } catch (Exception ignored) {
+            }
+        }
+        prefs.edit().putString(MODULES_KEY, current.toString()).apply();
+        emit(LanSession.event("modules:remote", "modules", current));
+    }
+
+    @Override
+    public void onCommandsReceived(JSONArray commands) {
+        if (commands == null) return;
+        prefs.edit().putString("commands", commands.toString()).apply();
+        emit(LanSession.event("commands:updated", "commands", commands));
+    }
+
+    /** Controle multimídia real via AudioManager (media keys e volume do stream musical). */
+    private JSONObject dispatchMedia(String action, double value) {
+        JSONObject result = new JSONObject();
+        try {
+            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            String normalized = action == null ? "" : action.toLowerCase(Locale.US);
+            if (audio == null) {
+                result.put("ok", false);
+                result.put("error", "audio_manager_indisponivel");
+                return result;
+            }
+            switch (normalized) {
+                case "play":
+                    mediaKey(audio, KeyEvent.KEYCODE_MEDIA_PLAY);
+                    break;
+                case "pause":
+                    mediaKey(audio, KeyEvent.KEYCODE_MEDIA_PAUSE);
+                    break;
+                case "playpause":
+                case "play-pause":
+                case "toggle":
+                    mediaKey(audio, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                    break;
+                case "next":
+                    mediaKey(audio, KeyEvent.KEYCODE_MEDIA_NEXT);
+                    break;
+                case "prev":
+                case "previous":
+                    mediaKey(audio, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                    break;
+                case "volume": {
+                    int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int target = (int) Math.round(Math.max(0, Math.min(100, value)) / 100.0 * max);
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
+                    result.put("volume", Math.round(value));
+                    break;
+                }
+                case "mute":
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI);
+                    result.put("muted", true);
+                    break;
+                default:
+                    result.put("ok", false);
+                    result.put("error", "acao_desconhecida:" + action);
+                    return result;
+            }
+            result.put("ok", true);
+            result.put("action", normalized);
+        } catch (Exception error) {
+            try {
+                result.put("ok", false);
+                result.put("error", error.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return result;
+    }
+
+    private void mediaKey(AudioManager audio, int keyCode) {
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+    }
+
+    /** Envia SMS real quando a permissão SEND_SMS foi concedida; senão devolve erro explícito. */
+    private JSONObject sendSmsText(String to, String text) {
+        JSONObject result = new JSONObject();
+        try {
+            String recipient = to == null ? "" : to.trim();
+            String body = text == null ? "" : text;
+            if (recipient.isEmpty()) {
+                int split = body.indexOf(':');
+                if (split > 0) {
+                    recipient = body.substring(0, split).trim();
+                    body = body.substring(split + 1).trim();
+                }
+            }
+            if (recipient.isEmpty() || body.isEmpty()) {
+                result.put("ok", false);
+                result.put("error", "destinatario_ou_texto_ausente");
+                return result;
+            }
+            if (context.checkSelfPermission(android.Manifest.permission.SEND_SMS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                result.put("ok", false);
+                result.put("error", "sms_permission_denied");
+                return result;
+            }
+            SmsManager.getDefault().sendTextMessage(recipient, null, body, null, null);
+            result.put("ok", true);
+            result.put("to", recipient);
+            emit(LanSession.event("log", "message", "SMS enviado para " + recipient));
+        } catch (Exception error) {
+            try {
+                result.put("ok", false);
+                result.put("error", error.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return result;
     }
 
     @Override

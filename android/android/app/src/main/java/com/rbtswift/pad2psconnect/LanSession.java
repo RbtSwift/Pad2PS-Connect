@@ -1,5 +1,6 @@
 package com.rbtswift.pad2psconnect;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -41,6 +42,15 @@ class LanSession {
         void touchPaired(String deviceId, String ip);
 
         void onSpecsRequested(LanSession session);
+
+        /** Ação executável recebida do par (comando, mídia, SMS, entrada, slide). */
+        void onRemoteAction(LanSession session, String type, JSONObject message);
+
+        /** Estado dos módulos enviado pelo par. */
+        void onModulesReceived(JSONObject modules);
+
+        /** Lista de comandos cadastrados enviada pelo par. */
+        void onCommandsReceived(JSONArray commands);
 
         void onSessionReady(LanSession session);
 
@@ -112,6 +122,9 @@ class LanSession {
     private final Map<String, Incoming> incoming = new ConcurrentHashMap<>();
     private final Map<String, Outgoing> outgoing = new ConcurrentHashMap<>();
     private final Map<String, CountDownLatch> pings = new ConcurrentHashMap<>();
+    /** ACKs pendentes de ações enviadas (id -> latch) e último resultado recebido. */
+    private final Map<String, CountDownLatch> acks = new ConcurrentHashMap<>();
+    private final Map<String, JSONObject> ackResults = new ConcurrentHashMap<>();
 
     private final class Incoming {
         final String transferId;
@@ -587,16 +600,28 @@ class LanSession {
             case "alarm:stop":
                 host.emit(event("alarm:stop"));
                 break;
-            case "input":
-                host.emit(event("clipboard", "text", message.optString("text")));
+            case "ack": {
+                String ackId = message.optString("id");
+                CountDownLatch latch = acks.remove(ackId);
+                if (latch != null) {
+                    ackResults.put(ackId, message);
+                    latch.countDown();
+                }
                 break;
+            }
+            case "module:state":
+                host.onModulesReceived(message.optJSONObject("modules"));
+                break;
+            case "commands:list":
+                host.onCommandsReceived(message.optJSONArray("commands"));
+                break;
+            case "input":
             case "shortcut":
             case "media":
             case "command":
             case "sms":
             case "slide":
-                host.emit(event("log", "message",
-                        "Ação remota recebida (" + type + ") — controle nativo disponível apenas no Desktop."));
+                host.onRemoteAction(this, type, message);
                 break;
             case "specs:request":
                 host.onSpecsRequested(this);
@@ -647,6 +672,44 @@ class LanSession {
     }
 
     /* ---------------- files ---------------- */
+
+    /** Envia uma ação e aguarda o ACK do módulo no outro dispositivo. */
+    JSONObject sendAction(String type, String module, JSONObject fields, long timeoutMs)
+            throws Exception {
+        if (!ready) throw new IOException("Sessão ainda não autenticada");
+        String id = "a-" + System.currentTimeMillis() + "-" + LanCrypto.randomHex(3);
+        CountDownLatch latch = new CountDownLatch(1);
+        acks.put(id, latch);
+        JSONObject frame = fields == null ? new JSONObject() : new JSONObject(fields.toString());
+        frame.put("t", type);
+        frame.put("id", id);
+        frame.put("module", module == null ? "" : module);
+        send(frame);
+        boolean received = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        acks.remove(id);
+        JSONObject ack = ackResults.remove(id);
+        if (!received || ack == null) {
+            throw new IOException("Tempo esgotado aguardando confirmação do módulo remoto");
+        }
+        return ack;
+    }
+
+    /** Responde a uma ação recebida (ACK do módulo que executou). */
+    void sendAck(String id, String module, String action, boolean ok, JSONObject result, String error) {
+        if (id == null || id.isEmpty() || !ready) return;
+        JSONObject frame = new JSONObject();
+        try {
+            frame.put("t", "ack");
+            frame.put("id", id);
+            frame.put("module", module == null ? "" : module);
+            frame.put("action", action == null ? "" : action);
+            frame.put("ok", ok);
+            frame.put("result", result == null ? JSONObject.NULL : result);
+            frame.put("error", error == null ? "" : error);
+            send(frame);
+        } catch (Exception ignored) {
+        }
+    }
 
     private void onFileOffer(JSONObject message) {
         String transferId = message.optString("transferId");
