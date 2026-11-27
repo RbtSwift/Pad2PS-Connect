@@ -1,8 +1,41 @@
+# Node / Vite
 node_modules/
-build/
+desktop/node_modules/
+android/node_modules/
 dist/
-coverage/
-.DS_Store
+desktop/dist/
+desktop/release/
+desktop/build_deb/
+desktop/build_rpm/
+desktop/flatpak_build/
+desktop/flatpak_repo/
+desktop/.flatpak-builder/
+.tools/
+scripts/.build/
 *.log
-.env*
-!.env.example
+npm-debug.log*
+.env
+.env.local
+.env.*
+
+# Android / Gradle / Capacitor
+android/android/.gradle/
+android/android/build/
+android/android/app/build/
+android/android/local.properties
+android/android/capacitor-cordova-android-plugins/
+android/android/app/src/main/assets/public/
+android/android/app/src/main/res/xml/config.xml
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+
+# Sistema / IDEs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

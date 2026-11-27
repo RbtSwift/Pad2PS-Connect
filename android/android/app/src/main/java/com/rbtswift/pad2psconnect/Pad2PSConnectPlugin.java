@@ -1,0 +1,218 @@
+package com.rbtswift.pad2psconnect;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Iterator;
+
+/**
+ * Ponte Capacitor entre a interface React e a camada de rede local nativa.
+ * Os nomes dos métodos espelham a API do preload do Electron.
+ */
+@CapacitorPlugin(name = "Pad2PSConnect")
+public class Pad2PSConnectPlugin extends Plugin {
+
+    private interface Task {
+        void run(PluginCall call) throws Exception;
+    }
+
+    private LanEngine engine;
+
+    @Override
+    public void load() {
+        engine = new LanEngine(getContext(), event -> {
+            JSObject payload = toJSObject(event);
+            getBridge().executeOnMainThread(() -> notifyListeners("pad2psEvent", payload));
+        });
+    }
+
+    private static JSObject toJSObject(JSONObject source) {
+        JSObject target = new JSObject();
+        if (source == null) return target;
+        Iterator<String> keys = source.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            try {
+                Object value = source.opt(key);
+                if (value == null) value = JSONObject.NULL;
+                target.put(key, value);
+            } catch (Exception ignored) {
+            }
+        }
+        return target;
+    }
+
+    private JSObject wrap(String key, JSONArray array) {
+        JSObject object = new JSObject();
+        try {
+            object.put(key, array);
+        } catch (Exception ignored) {
+        }
+        return object;
+    }
+
+    private void runAsync(PluginCall call, Task task) {
+        new Thread(() -> {
+            try {
+                task.run(call);
+            } catch (Exception error) {
+                call.reject(error.getMessage() == null ? "Falha na rede local" : error.getMessage());
+            }
+        }, "pad2ps-plugin").start();
+    }
+
+    @PluginMethod
+    public void start(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.start(c.getString("deviceName")))));
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        runAsync(call, c -> {
+            engine.stop();
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void scan(PluginCall call) {
+        runAsync(call, c -> {
+            Integer timeout = c.getInt("timeoutMs", 3000);
+            JSONArray devices = engine.scan(timeout == null ? 3000 : timeout);
+            c.resolve(wrap("devices", devices));
+        });
+    }
+
+    @PluginMethod
+    public void getState(PluginCall call) {
+        runAsync(call, c -> {
+            JSObject state = toJSObject(engine.info());
+            state.put("devices", engine.devicesArray());
+            c.resolve(state);
+        });
+    }
+
+    @PluginMethod
+    public void pair(PluginCall call) {
+        runAsync(call, c -> {
+            String deviceId = c.getString("deviceId");
+            String pin = c.getString("pin");
+            c.resolve(toJSObject(engine.pair(deviceId, pin, 25_000)));
+        });
+    }
+
+    @PluginMethod
+    public void acceptPairing(PluginCall call) {
+        runAsync(call, c -> {
+            JSONObject device = engine.acceptPairing(c.getString("deviceId"));
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            result.put("device", toJSObject(device));
+            c.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void rejectPairing(PluginCall call) {
+        runAsync(call, c -> {
+            engine.rejectPairing(c.getString("deviceId"));
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void unpair(PluginCall call) {
+        runAsync(call, c -> {
+            engine.unpair(c.getString("deviceId"));
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void ping(PluginCall call) {
+        runAsync(call, c -> {
+            JSONObject device = engine.ping(c.getString("deviceId"));
+            JSObject result = new JSObject();
+            result.put("latencyMs", device.optLong("latencyMs"));
+            c.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void ring(PluginCall call) {
+        runAsync(call, c -> {
+            Integer duration = c.getInt("durationMs", 20000);
+            engine.ring(c.getString("deviceId"), duration == null ? 20000 : duration);
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void stopRing(PluginCall call) {
+        runAsync(call, c -> {
+            engine.stopRing();
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void sendFiles(PluginCall call) {
+        runAsync(call, c -> {
+            JSArray rawFiles = c.getArray("files");
+            JSONArray files = rawFiles == null ? new JSONArray() : rawFiles;
+            JSONArray transferIds = engine.sendFiles(c.getString("deviceId"), files);
+            c.resolve(wrap("transferIds", transferIds));
+        });
+    }
+
+    @PluginMethod
+    public void sendText(PluginCall call) {
+        runAsync(call, c -> {
+            Double value = c.getDouble("value", 0d);
+            engine.sendText(c.getString("deviceId"), c.getString("kind"), c.getString("text"),
+                    value == null ? 0d : value);
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void getLocalSpecs(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.localSpecs())));
+    }
+
+    @PluginMethod
+    public void requestRemoteSpecs(PluginCall call) {
+        runAsync(call, c -> c.resolve(toJSObject(engine.requestRemoteSpecs(c.getString("deviceId")))));
+    }
+
+    @PluginMethod
+    public void startClipboardSync(PluginCall call) {
+        runAsync(call, c -> {
+            engine.setClipboardSync(c.getBoolean("enabled", false));
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void writeClipboard(PluginCall call) {
+        runAsync(call, c -> {
+            engine.writeClipboard(c.getString("text", ""));
+            c.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void openDownloads(PluginCall call) {
+        runAsync(call, c -> {
+            engine.openDownloads();
+            c.resolve();
+        });
+    }
+}

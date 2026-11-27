@@ -1,0 +1,44 @@
+app-id: com.rbtswift.pad2psconnect
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: pad2ps-connect-flatpak
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: pad2ps-connect
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/pad2ps-connect /app/bin
+      - cp -a . /app/pad2ps-connect
+      - chmod 755 /app/pad2ps-connect/pad2ps-connect
+      - install -Dm755 pad2ps-connect-flatpak.sh /app/bin/pad2ps-connect-flatpak
+      - install -Dm644 com.rbtswift.pad2psconnect.desktop /app/share/applications/com.rbtswift.pad2psconnect.desktop
+      - install -Dm644 com.rbtswift.pad2psconnect.metainfo.xml /app/share/metainfo/com.rbtswift.pad2psconnect.metainfo.xml
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/com.rbtswift.pad2psconnect.png
+      - install -Dm644 icon-512.png /app/share/icons/hicolor/512x512/apps/com.rbtswift.pad2psconnect.png
+    sources:
+      - type: dir
+        path: release/linux-unpacked
+      - type: file
+        path: pad2ps-connect-flatpak.sh
+      - type: file
+        path: com.rbtswift.pad2psconnect.desktop
+      - type: file
+        path: com.rbtswift.pad2psconnect.metainfo.xml
+      - type: file
+        path: build/icon-256.png
+        dest-filename: icon-256.png
+      - type: file
+        path: build/icon-512.png
+        dest-filename: icon-512.png

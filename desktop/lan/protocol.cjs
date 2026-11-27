@@ -1,0 +1,21 @@
+'use strict';
+
+/**
+ * Constantes compartilhadas do protocolo Pad2PS Connect v1.
+ * O mesmo contrato é implementado em Node (desktop/lan) e em Java (android plugin).
+ */
+
+const NET = {
+  APP_ID: 'com.rbtswift.pad2psconnect',
+  APP_TAG: 'Pad2PS-Connect',
+  PROTOCOL_VERSION: 1,
+  DISCOVERY_PORT: 1716,
+  MULTICAST_ADDRESS: '239.255.42.99',
+  DEFAULT_TCP_PORT: 1717,
+  ANNOUNCE_INTERVAL_MS: 4000,
+  DEVICE_TTL_MS: 12000,
+  CHUNK_SIZE: 32 * 1024,
+  HANDSHAKE_TIMEOUT_MS: 12000,
+};
+
+module.exports = {NET};

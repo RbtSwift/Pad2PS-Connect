@@ -1,0 +1,780 @@
+'use strict';
+
+/**
+ * Sessão TCP do Pad2PS Connect: handshake autenticado, quadros cifrados,
+ * arquivos em stream e mensagens de controle (ping, clipboard, alarme, specs).
+ */
+
+const {EventEmitter} = require('events');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const {NET} = require('./protocol.cjs');
+const c = require('./crypto.cjs');
+
+const MAX_BUFFER = 4 * 1024 * 1024;
+
+function uniquePath(directory, fileName) {
+  const parsed = path.parse(fileName);
+  let candidate = path.join(directory, fileName);
+  let index = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(directory, `${parsed.name} (${index})${parsed.ext}`);
+    index += 1;
+  }
+  return candidate;
+}
+
+class LanSession extends EventEmitter {
+  /**
+   * @param {import('net').Socket} socket
+   * @param {{role:'initiator'|'responder', identity:object, store:object, downloadsDir:string,
+   *          mode?:'trusted'|'pair', pin?:string, targetId?:string, log?:(m:string)=>void}} options
+   */
+  constructor(socket, options) {
+    super();
+    this.socket = socket;
+    this.role = options.role;
+    this.identity = options.identity;
+    this.store = options.store;
+    this.downloadsDir = options.downloadsDir;
+    this.mode = options.mode === 'pair' ? 'pair' : 'trusted';
+    this.pin = options.pin || '';
+    this.targetId = options.targetId || '';
+    this.log = options.log || (() => {});
+
+    this.remote = null;
+    this.key = null;
+    this.transcript = null;
+    this.ecdh = c.createEcdh();
+    this.buffer = '';
+    this.isReady = false;
+    this.closed = false;
+    this.state = 'handshake';
+
+    this.incoming = new Map();
+    this.outgoing = new Map();
+    this.pingWaiters = new Map();
+
+    this.handshakeTimer = setTimeout(() => {
+      if (!this.isReady) this.destroy(new Error('Tempo esgotado no handshake'));
+    }, NET.HANDSHAKE_TIMEOUT_MS);
+    if (this.handshakeTimer.unref) this.handshakeTimer.unref();
+
+    socket.setNoDelay(true);
+    socket.on('data', (chunk) => this.onData(chunk));
+    socket.on('error', (error) => this.destroy(error));
+    socket.on('close', () => this.destroy(new Error('Conexão encerrada pelo par')));
+
+    this.sendPlain(this.helloFrame());
+  }
+
+  /* ---------------- framing ---------------- */
+
+  helloFrame() {
+    const identity = this.identity;
+    return {
+      t: 'hello',
+      app: NET.APP_TAG,
+      v: NET.PROTOCOL_VERSION,
+      role: this.role,
+      id: identity.id,
+      name: identity.name,
+      deviceType: identity.deviceType,
+      kind: identity.kind,
+      os: identity.os,
+      port: identity.port,
+      sessionPin: identity.sessionPin,
+      fingerprint: identity.fingerprint,
+      battery: identity.battery,
+      charging: identity.charging,
+      mode: this.mode,
+      targetId: this.targetId,
+      pub: this.ecdh.getPublicKey().toString('base64'),
+    };
+  }
+
+  publicInfo() {
+    const identity = this.identity;
+    return {
+      id: identity.id,
+      name: identity.name,
+      deviceType: identity.deviceType,
+      kind: identity.kind,
+      os: identity.os,
+      port: identity.port,
+      sessionPin: identity.sessionPin,
+      fingerprint: identity.fingerprint,
+      battery: identity.battery ?? null,
+      charging: Boolean(identity.charging),
+      paired: true,
+    };
+  }
+
+  sendPlain(frame) {
+    if (this.closed) return Promise.reject(new Error('Sessão encerrada'));
+    return this.writeLine(JSON.stringify(frame));
+  }
+
+  writeLine(line) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error('Sessão encerrada'));
+        return;
+      }
+      const ok = this.socket.write(`${line}\n`, (error) => {
+        if (error) reject(error);
+      });
+      if (ok) resolve();
+      else this.socket.once('drain', resolve);
+    });
+  }
+
+  send(message) {
+    if (!this.isReady || !this.key) {
+      return Promise.reject(new Error('Sessão ainda não autenticada'));
+    }
+    return this.writeLine(JSON.stringify(c.sealJson(this.key, message)));
+  }
+
+  onData(chunk) {
+    this.buffer += chunk.toString('utf8');
+    if (this.buffer.length > MAX_BUFFER) {
+      this.destroy(new Error('Quadro acima do limite permitido'));
+      return;
+    }
+    let index = this.buffer.indexOf('\n');
+    while (index >= 0) {
+      const line = this.buffer.slice(0, index).trim();
+      this.buffer = this.buffer.slice(index + 1);
+      if (line) this.onLine(line);
+      index = this.buffer.indexOf('\n');
+    }
+  }
+
+  onLine(line) {
+    let frame;
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      this.destroy(new Error('Quadro JSON inválido'));
+      return;
+    }
+
+    if (frame && frame.enc === 1) {
+      if (!this.key) {
+        this.destroy(new Error('Quadro cifrado recebido antes da autenticação'));
+        return;
+      }
+      let message;
+      try {
+        message = c.openJson(this.key, frame);
+      } catch (error) {
+        this.destroy(new Error(`Falha ao decifrar quadro: ${error.message}`));
+        return;
+      }
+      this.handleMessage(message);
+      return;
+    }
+
+    if (frame && typeof frame.t === 'string') {
+      this.handleHandshakeFrame(frame);
+      return;
+    }
+
+    this.destroy(new Error('Quadro sem tipo reconhecido'));
+  }
+
+  /* ---------------- handshake ---------------- */
+
+  computeSessionKeys(peerPublicKeyB64) {
+    const peerPublicKey = Buffer.from(String(peerPublicKeyB64 || ''), 'base64');
+    if (peerPublicKey.length !== 65) {
+      throw new Error('Chave pública do par inválida');
+    }
+    const myPublicKey = this.ecdh.getPublicKey();
+    const shared = this.ecdh.computeSecret(peerPublicKey);
+    const initiatorPub = this.role === 'initiator' ? myPublicKey : peerPublicKey;
+    const responderPub = this.role === 'initiator' ? peerPublicKey : myPublicKey;
+    this.key = c.deriveTrafficKey(shared, initiatorPub, responderPub);
+    this.transcript = c.sessionTranscript({
+      initiatorPub,
+      responderPub,
+      initiatorId: this.role === 'initiator' ? this.identity.id : this.remote.id,
+      responderId: this.role === 'initiator' ? this.remote.id : this.identity.id,
+    });
+  }
+
+  handleHandshakeFrame(frame) {
+    switch (frame.t) {
+      case 'hello': {
+        if (this.remote) return;
+        if (frame.app !== NET.APP_TAG || Number(frame.v) !== NET.PROTOCOL_VERSION) {
+          this.destroy(new Error('Versão de protocolo incompatível'));
+          return;
+        }
+        if (frame.id === this.identity.id) {
+          this.destroy(new Error('Conexão com o próprio dispositivo'));
+          return;
+        }
+        this.remote = {
+          id: String(frame.id),
+          name: String(frame.name || 'Dispositivo'),
+          deviceType: frame.deviceType === 'mobile' ? 'mobile' : 'pc',
+          kind: typeof frame.kind === 'string' ? frame.kind : 'desktop',
+          os: String(frame.os || ''),
+          port: Number(frame.port) || 0,
+          sessionPin: String(frame.sessionPin || ''),
+          fingerprint: String(frame.fingerprint || ''),
+          battery: typeof frame.battery === 'number' ? frame.battery : null,
+          charging: Boolean(frame.charging),
+        };
+        this.computeSessionKeys(frame.pub);
+        this.afterHello();
+        break;
+      }
+
+      case 'auth': {
+        if (this.role !== 'responder' || !this.remote) return;
+        const paired = this.store.getPaired(this.remote.id);
+        if (!paired) {
+          this.sendPlain({t: 'pair:required', reason: 'Dispositivo não pareado'});
+          this.state = 'pending-pair';
+          this.emit('pairing:request', {device: this.remoteDevice(), pin: '', source: 'auth'});
+          return;
+        }
+        const expected = c.proofFor(paired.pairKey, this.transcript);
+        if (!c.safeEqualHex(expected, String(frame.proof || ''))) {
+          this.sendPlain({t: 'auth:failed', reason: 'Prova de chave inválida'});
+          this.destroy(new Error('Autenticação falhou: prova de chave inválida'));
+          return;
+        }
+        this.store.upsertPaired({...paired, lastIp: this.remoteAddress()});
+        this.markReady();
+        this.sendPlain({t: 'ready', device: this.publicInfo()});
+        break;
+      }
+
+      case 'auth:failed': {
+        this.destroy(new Error(frame.reason || 'Autenticação recusada pelo par'));
+        break;
+      }
+
+      case 'pair:request': {
+        if (this.role !== 'responder' || !this.remote) return;
+        const received = c.normalizePin(frame.pin);
+        const expected = c.normalizePin(this.store.sessionPin);
+        if (!received || received !== expected) {
+          this.sendPlain({
+            t: 'pair:reply',
+            accepted: false,
+            reason: 'PIN incorreto. Confira o código exibido no outro dispositivo.',
+          });
+          this.destroy(new Error('PIN de pareamento incorreto'));
+          return;
+        }
+        this.state = 'pending-pair';
+        this.emit('pairing:request', {
+          device: this.remoteDevice(),
+          pin: received,
+          source: 'request',
+        });
+        break;
+      }
+
+      case 'pair:reply': {
+        if (this.role !== 'initiator' || !this.remote) return;
+        if (!frame.accepted) {
+          this.emit('pairing:rejected', {
+            device: this.remoteDevice(),
+            reason: frame.reason || 'Recusado pelo outro dispositivo',
+          });
+          this.destroy(new Error(frame.reason || 'Pareamento recusado'));
+          return;
+        }
+        const pairKey = String(frame.pairKey || '');
+        if (!/^[0-9a-f]{64}$/.test(pairKey)) {
+          this.destroy(new Error('Chave de pareamento inválida recebida'));
+          return;
+        }
+        this.store.upsertPaired({
+          id: this.remote.id,
+          name: this.remote.name,
+          fingerprint: this.remote.fingerprint,
+          pairKey,
+          lastIp: this.remoteAddress(),
+        });
+        this.markReady();
+        this.emit('paired', {device: this.remoteDevice()});
+        break;
+      }
+
+      case 'ready': {
+        if (!this.isReady) this.markReady();
+        break;
+      }
+
+      case 'pair:required': {
+        this.emit('pairing:required', {device: this.remoteDevice(), reason: frame.reason});
+        this.destroy(new Error(frame.reason || 'Pareamento necessário'));
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  afterHello() {
+    if (this.role === 'initiator') {
+      if (this.mode === 'pair') {
+        this.sendPlain({
+          t: 'pair:request',
+          pin: this.pin,
+          id: this.identity.id,
+          name: this.identity.name,
+        });
+        return;
+      }
+      const paired = this.store.getPaired(this.remote.id);
+      if (!paired) {
+        this.destroy(new Error('Dispositivo não pareado. Use o pareamento por PIN.'));
+        return;
+      }
+      this.sendPlain({t: 'auth', proof: c.proofFor(paired.pairKey, this.transcript)});
+    }
+  }
+
+  /** Respondedor aceita o pareamento após o usuário confirmar na interface. */
+  acceptPairing() {
+    if (!this.remote || this.state !== 'pending-pair') {
+      throw new Error('Nenhuma solicitação de pareamento pendente');
+    }
+    const pairKey = c.randomHex(32);
+    this.store.upsertPaired({
+      id: this.remote.id,
+      name: this.remote.name,
+      fingerprint: this.remote.fingerprint,
+      pairKey,
+      lastIp: this.remoteAddress(),
+    });
+    this.sendPlain({t: 'pair:reply', accepted: true, pairKey, device: this.publicInfo()});
+    this.markReady();
+    this.emit('paired', {device: this.remoteDevice()});
+    return this.remoteDevice();
+  }
+
+  rejectPairing(reason = 'Recusado pelo anfitrião') {
+    if (this.state === 'pending-pair') {
+      this.sendPlain({t: 'pair:reply', accepted: false, reason});
+    }
+    this.destroy(new Error(reason));
+  }
+
+  markReady() {
+    if (this.isReady) return;
+    this.isReady = true;
+    this.state = 'ready';
+    clearTimeout(this.handshakeTimer);
+    this.emit('ready', {device: this.remoteDevice()});
+  }
+
+  remoteAddress() {
+    try {
+      return this.socket.remoteAddress ? String(this.socket.remoteAddress).replace(/^::ffff:/, '') : '';
+    } catch {
+      return '';
+    }
+  }
+
+  remoteDevice() {
+    const remote = this.remote || {};
+    return {
+      id: String(remote.id || ''),
+      name: String(remote.name || 'Dispositivo'),
+      deviceType: remote.deviceType === 'mobile' ? 'mobile' : 'pc',
+      kind: remote.kind || 'desktop',
+      os: remote.os || '',
+      ip: this.remoteAddress(),
+      port: Number(remote.port) || 0,
+      fingerprint: remote.fingerprint || '',
+      pin: remote.sessionPin || '',
+      battery: typeof remote.battery === 'number' ? remote.battery : null,
+      charging: Boolean(remote.charging),
+      paired: true,
+      online: true,
+    };
+  }
+
+  /* ---------------- control messages ---------------- */
+
+  handleMessage(message) {
+    if (!message || typeof message !== 'object') return;
+
+    switch (message.t) {
+      case 'ping':
+        void this.send({t: 'pong', id: message.id, ts: message.ts});
+        break;
+
+      case 'pong': {
+        const waiter = this.pingWaiters.get(String(message.id));
+        if (waiter) {
+          this.pingWaiters.delete(String(message.id));
+          clearTimeout(waiter.timer);
+          waiter.resolve(Date.now() - waiter.started);
+        }
+        break;
+      }
+
+      case 'clipboard':
+        this.emit('clipboard', {text: String(message.text || ''), device: this.remoteDevice()});
+        break;
+
+      case 'url':
+        this.emit('url', {url: String(message.url || ''), device: this.remoteDevice()});
+        break;
+
+      case 'alarm':
+        this.emit('alarm', {
+          durationMs: Number(message.durationMs) || 20000,
+          device: this.remoteDevice(),
+        });
+        break;
+
+      case 'alarm:stop':
+        this.emit('alarm:stop', {device: this.remoteDevice()});
+        break;
+
+      case 'input':
+        this.emit('input', {text: String(message.text || ''), device: this.remoteDevice()});
+        break;
+
+      case 'shortcut':
+        this.emit('shortcut', {action: String(message.action || ''), device: this.remoteDevice()});
+        break;
+
+      case 'media':
+        this.emit('media', {
+          action: String(message.action || ''),
+          value: Number(message.value) || 0,
+          device: this.remoteDevice(),
+        });
+        break;
+
+      case 'command':
+        this.emit('command', {command: String(message.command || ''), device: this.remoteDevice()});
+        break;
+
+      case 'sms':
+        this.emit('sms', {text: String(message.text || ''), device: this.remoteDevice()});
+        break;
+
+      case 'slide':
+        this.emit('slide', {value: Number(message.value) || 0, device: this.remoteDevice()});
+        break;
+
+      case 'specs:request':
+        this.emit('specs:request', {device: this.remoteDevice()});
+        break;
+
+      case 'specs':
+        this.emit('specs', {specs: message.specs || null, device: this.remoteDevice()});
+        break;
+
+      case 'filedownload':
+        this.emit('filedownload', {path: String(message.path || ''), device: this.remoteDevice()});
+        break;
+
+      case 'file:offer':
+        this.onFileOffer(message);
+        break;
+
+      case 'file:accept': {
+        const entry = this.outgoing.get(String(message.transferId));
+        if (entry && !entry.started) {
+          entry.started = true;
+          clearTimeout(entry.timer);
+          void this.pumpOutgoing(entry);
+        }
+        break;
+      }
+
+      case 'file:reject': {
+        const entry = this.outgoing.get(String(message.transferId));
+        if (entry) this.failOutgoing(entry, message.reason || 'Recusado pelo destinatário');
+        break;
+      }
+
+      case 'file:chunk':
+        this.onFileChunk(message);
+        break;
+
+      case 'file:end':
+        this.onFileEnd(message);
+        break;
+
+      case 'file:cancel':
+        this.onFileCancel(message);
+        break;
+
+      default:
+        this.emit('log', `Mensagem desconhecida ignorada: ${message.t}`);
+        break;
+    }
+  }
+
+  /* ---------------- ping ---------------- */
+
+  ping(timeoutMs = 6000) {
+    const id = `p-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const started = Date.now();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pingWaiters.delete(id);
+        reject(new Error('Tempo esgotado aguardando resposta de ping'));
+      }, timeoutMs);
+      if (timer.unref) timer.unref();
+      this.pingWaiters.set(id, {resolve, reject, started, timer});
+      this.send({t: 'ping', id, ts: started}).catch((error) => {
+        clearTimeout(timer);
+        this.pingWaiters.delete(id);
+        reject(error);
+      });
+    });
+  }
+
+  /* ---------------- incoming files ---------------- */
+
+  onFileOffer(message) {
+    const transferId = String(message.transferId || '');
+    if (!transferId) return;
+
+    const settings = this.store.settings;
+    if (settings.autoAcceptFiles === 'never') {
+      void this.send({t: 'file:reject', transferId, reason: 'Recebimento automático desativado'});
+      return;
+    }
+
+    try {
+      fs.mkdirSync(this.downloadsDir, {recursive: true});
+      const safeName = path.basename(String(message.name || 'arquivo')).replace(/[\u0000-\u001f]/g, '');
+      const destination = uniquePath(this.downloadsDir, safeName || 'arquivo');
+      const stream = fs.createWriteStream(destination);
+      const entry = {
+        transferId,
+        name: path.basename(destination),
+        path: destination,
+        size: Number(message.size) || 0,
+        received: 0,
+        hash: crypto.createHash('sha256'),
+        stream,
+        device: this.remoteDevice(),
+      };
+      stream.on('error', (error) => {
+        this.incoming.delete(transferId);
+        this.emit('log', `Falha ao gravar ${entry.name}: ${error.message}`);
+      });
+      this.incoming.set(transferId, entry);
+      void this.send({t: 'file:accept', transferId});
+      this.emit('file:start', {transferId, direction: 'received', name: entry.name, total: entry.size});
+    } catch (error) {
+      void this.send({t: 'file:reject', transferId, reason: error.message});
+      this.emit('log', `Não foi possível preparar o arquivo recebido: ${error.message}`);
+    }
+  }
+
+  onFileChunk(message) {
+    const entry = this.incoming.get(String(message.transferId));
+    if (!entry) return;
+    const buffer = Buffer.from(String(message.data || ''), 'base64');
+    entry.hash.update(buffer);
+    entry.received += buffer.length;
+    const writable = entry.stream.write(buffer);
+    if (!writable && this.socket.isPaused() === false) {
+      this.socket.pause();
+      entry.stream.once('drain', () => this.socket.resume());
+    }
+    this.emit('file:progress', {
+      transferId: entry.transferId,
+      direction: 'received',
+      name: entry.name,
+      transferred: entry.received,
+      total: entry.size,
+    });
+  }
+
+  onFileEnd(message) {
+    const entry = this.incoming.get(String(message.transferId));
+    if (!entry) return;
+    const expectedHash = String(message.sha256 || '');
+    entry.stream.end(() => {
+      this.incoming.delete(entry.transferId);
+      const digest = entry.hash.digest('hex');
+      if (expectedHash && digest !== expectedHash) {
+        this.emit('log', `Arquivo ${entry.name} corrompido (hash divergente); removido.`);
+        try {
+          fs.unlinkSync(entry.path);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      this.emit('file:received', {
+        transferId: entry.transferId,
+        name: entry.name,
+        path: entry.path,
+        size: entry.received,
+        device: entry.device,
+      });
+    });
+  }
+
+  onFileCancel(message) {
+    const entry = this.incoming.get(String(message.transferId));
+    if (!entry) return;
+    this.incoming.delete(entry.transferId);
+    entry.stream.destroy();
+    try {
+      fs.unlinkSync(entry.path);
+    } catch {
+      // ignore
+    }
+    this.emit('log', `Recebimento de ${entry.name} cancelado pelo remetente.`);
+  }
+
+  /* ---------------- outgoing files ---------------- */
+
+  /**
+   * Envia um arquivo por stream.
+   * @param {{name:string, size:number, filePath?:string, buffer?:Buffer}} file
+   */
+  sendFile(file) {
+    if (!this.isReady) {
+      return Promise.reject(new Error('Sessão ainda não autenticada'));
+    }
+    const transferId = `o-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    return new Promise((resolve, reject) => {
+      const entry = {
+        transferId,
+        name: file.name,
+        size: Number(file.size) || 0,
+        filePath: file.filePath,
+        buffer: file.buffer,
+        sent: 0,
+        started: false,
+        resolve,
+        reject,
+      };
+      entry.timer = setTimeout(() => this.failOutgoing(entry, 'Sem resposta do destinatário'), 30000);
+      if (entry.timer.unref) entry.timer.unref();
+      this.outgoing.set(transferId, entry);
+      this.emit('file:start', {transferId, direction: 'sent', name: entry.name, total: entry.size});
+      this.send({
+        t: 'file:offer',
+        transferId,
+        name: entry.name,
+        size: entry.size,
+      }).catch((error) => this.failOutgoing(entry, error.message));
+    });
+  }
+
+  async pumpOutgoing(entry) {
+    const hash = crypto.createHash('sha256');
+    const chunkSize = NET.CHUNK_SIZE;
+    let handle = null;
+    try {
+      if (entry.filePath) {
+        handle = await fs.promises.open(entry.filePath, 'r');
+        const stat = await handle.stat();
+        entry.size = stat.size;
+      }
+      let offset = 0;
+      let seq = 0;
+      while (offset < entry.size) {
+        const length = Math.min(chunkSize, entry.size - offset);
+        let chunk;
+        if (handle) {
+          const buffer = Buffer.allocUnsafe(length);
+          const {bytesRead} = await handle.read(buffer, 0, length, offset);
+          chunk = buffer.subarray(0, bytesRead);
+        } else {
+          chunk = entry.buffer.subarray(offset, offset + length);
+        }
+        if (!chunk || chunk.length === 0) break;
+        hash.update(chunk);
+        await this.send({
+          t: 'file:chunk',
+          transferId: entry.transferId,
+          seq: seq++,
+          data: chunk.toString('base64'),
+        });
+        offset += chunk.length;
+        entry.sent = offset;
+        this.emit('file:progress', {
+          transferId: entry.transferId,
+          direction: 'sent',
+          name: entry.name,
+          transferred: offset,
+          total: entry.size,
+        });
+      }
+      await this.send({
+        t: 'file:end',
+        transferId: entry.transferId,
+        size: entry.size,
+        sha256: hash.digest('hex'),
+      });
+      this.outgoing.delete(entry.transferId);
+      entry.resolve({transferId: entry.transferId, bytes: entry.size});
+    } catch (error) {
+      this.failOutgoing(entry, error.message);
+    } finally {
+      if (handle) {
+        await handle.close().catch(() => undefined);
+      }
+    }
+  }
+
+  failOutgoing(entry, reason) {
+    if (!this.outgoing.has(entry.transferId)) return;
+    clearTimeout(entry.timer);
+    this.outgoing.delete(entry.transferId);
+    this.emit('log', `Envio de ${entry.name} falhou: ${reason}`);
+    entry.reject(new Error(reason));
+  }
+
+  destroy(error) {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.handshakeTimer);
+    this.incoming.forEach((entry) => {
+      try {
+        entry.stream.destroy();
+      } catch {
+        // ignore
+      }
+    });
+    this.incoming.clear();
+    this.outgoing.forEach((entry) => {
+      clearTimeout(entry.timer);
+      entry.reject(error || new Error('Sessão encerrada'));
+    });
+    this.outgoing.clear();
+    this.pingWaiters.forEach((waiter) => {
+      clearTimeout(waiter.timer);
+      waiter.reject(error || new Error('Sessão encerrada'));
+    });
+    this.pingWaiters.clear();
+    try {
+      this.socket.removeAllListeners('data');
+      this.socket.destroy();
+    } catch {
+      // ignore
+    }
+    this.emit('close', error ? error.message : undefined);
+    this.removeAllListeners();
+  }
+}
+
+module.exports = {LanSession};

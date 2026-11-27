@@ -48,6 +48,22 @@ import {
   type TransferItem,
 } from './types/connect';
 
+function detectTransferType(fileName: string): TransferFileType {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'apk') return 'apk';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext)) return 'png';
+  if (['mp4', 'mkv', 'webm', 'mov'].includes(ext)) return 'mp4';
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'zip';
+  return 'pdf';
+}
+
+function formatTransferBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
 function useIsMobileViewport(): boolean {
   const [isMobile, setIsMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -117,6 +133,10 @@ export default function App() {
   const [clipboardText, setClipboardText] = useState(INITIAL_CLIPBOARD_TEXT);
   const [clipboardAutoSync, setClipboardAutoSync] = useState(true);
 
+  useEffect(() => {
+    connectService.setClipboardAutoSync(clipboardAutoSync);
+  }, [clipboardAutoSync]);
+
   const [media, setMedia] = useState<MediaTrackState>(INITIAL_MEDIA_STATE);
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [smsConversations, setSmsConversations] = useState<SmsConversation[]>(
@@ -135,15 +155,6 @@ export default function App() {
     applyNeonThemeToDocument(activeTheme);
     connectService.saveThemeId(activeTheme.id);
   }, [activeTheme]);
-
-  // Subscribe to diagnostic network logs from connectService
-  useEffect(() => {
-    return connectService.subscribe((event) => {
-      if (event.type === 'log:added' || event.type === 'logs:cleared') {
-        setNetworkLogs(connectService.getLogs());
-      }
-    });
-  }, []);
 
   // Keep localStorage synced when automations, commands, plugins, or general settings change
   useEffect(() => {
@@ -194,6 +205,113 @@ export default function App() {
     setToasts((prev) => prev.filter((toastItem) => toastItem.id !== id));
   }, []);
 
+  // Eventos reais da rede local (descoberta, pareamento, transferências, specs)
+  useEffect(() => {
+    const upsertDevice = (device: Device) =>
+      setDevices((prev) => {
+        const index = prev.findIndex((item) => item.id === device.id);
+        if (index < 0) return [...prev, device];
+        const next = [...prev];
+        next[index] = device;
+        return next;
+      });
+
+    return connectService.subscribe((event) => {
+      switch (event.type) {
+        case 'log:added':
+        case 'logs:cleared':
+          setNetworkLogs(connectService.getLogs());
+          break;
+        case 'devices:updated':
+          setDevices(event.devices);
+          break;
+        case 'device:updated':
+          upsertDevice(event.device);
+          break;
+        case 'pairing:incoming':
+          upsertDevice(event.device);
+          setPairingMode('code');
+          setPairingTarget(event.device);
+          setIsPairingModalOpen(true);
+          pushToast(t.pairing.title, `${event.device.name} · ${event.device.ip}`, 'accent', true);
+          break;
+        case 'pairing:accepted':
+          upsertDevice(event.device);
+          setSelectedDeviceId(event.device.id);
+          setIsPairingModalOpen(false);
+          setPairingTarget(null);
+          pushToast(
+            fmt(t.toasts.pairedTitle, {name: event.device.name}),
+            fmt(t.toasts.pairedDetail, {ip: event.device.ip}),
+            'success',
+            true
+          );
+          break;
+        case 'pairing:rejected':
+          setIsPairingModalOpen(false);
+          setPairingTarget(null);
+          pushToast(t.toasts.pairRejectedTitle, event.reason ?? event.device.name, 'warning');
+          break;
+        case 'alarm:started':
+          setAlarmTarget(event.device);
+          break;
+        case 'alarm:stopped':
+          setAlarmTarget(null);
+          break;
+        case 'specs:local_requested':
+          setLocalSpecs(event.specs);
+          break;
+        case 'specs:remote_requested':
+          if (event.specs) setRemoteSpecs(event.specs);
+          break;
+        case 'clipboard:received':
+          setClipboardText(event.text);
+          pushToast(t.clipboard.title, event.text.slice(0, 90), 'accent', true);
+          break;
+        case 'file:progress':
+          setTransfers((prev) => {
+            const sendingIndex = prev.findIndex(
+              (item) =>
+                item.name === event.name &&
+                item.direction === event.direction &&
+                item.status === 'sending'
+            );
+            if (sendingIndex >= 0) {
+              const next = [...prev];
+              next[sendingIndex] = {
+                ...next[sendingIndex],
+                progress: event.progress,
+                status: event.progress >= 100 ? 'completed' : 'sending',
+              };
+              return next;
+            }
+            if (event.direction === 'received') {
+              return [
+                {
+                  id: `tr-${event.transferId}`,
+                  name: event.name,
+                  fileType: detectTransferType(event.name),
+                  sizeLabel: formatTransferBytes(event.total),
+                  direction: 'received',
+                  status: 'sending',
+                  progress: event.progress,
+                  timestamp: t.common.now,
+                },
+                ...prev,
+              ];
+            }
+            return prev;
+          });
+          break;
+        case 'file:received':
+          pushToast(t.fileTransfer.title, event.path, 'success', true);
+          break;
+        default:
+          break;
+      }
+    });
+  }, [fmt, pushToast, t]);
+
   // Live media progress tick when playing
   useEffect(() => {
     if (!media.isPlaying || media.durationSec <= 0) return;
@@ -209,27 +327,6 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [media.isPlaying, media.durationSec]);
-
-  // Animate any active file transfers from 0 -> 100%
-  useEffect(() => {
-    const hasSending = transfers.some((tr) => tr.status === 'sending');
-    if (!hasSending) return;
-
-    const timer = window.setInterval(() => {
-      setTransfers((prev) =>
-        prev.map((item) => {
-          if (item.status !== 'sending') return item;
-          const nextProgress = Math.min(100, item.progress + 18);
-          if (nextProgress >= 100) {
-            return {...item, progress: 100, status: 'completed'};
-          }
-          return {...item, progress: nextProgress};
-        })
-      );
-    }, 240);
-
-    return () => window.clearInterval(timer);
-  }, [transfers]);
 
   const selectedDevice: Device | null =
     devices.find((d) => d.id === selectedDeviceId) ?? devices[0] ?? null;
@@ -333,25 +430,23 @@ export default function App() {
     setIsPairingModalOpen(true);
   };
 
-  const handleAcceptPairing = (device: Device) => {
-    const connected = connectService.acceptPairing(device);
-    connectService.addLog(
-      fmt(t.logEvents.pairingAccepted, {name: connected.name, ip: connected.ip})
-    );
-    setDevices((prev) => prev.map((d) => (d.id === connected.id ? connected : d)));
-    setSelectedDeviceId(connected.id);
-    setIsPairingModalOpen(false);
-    setPairingTarget(null);
-    pushToast(
-      fmt(t.toasts.pairedTitle, {name: connected.name}),
-      fmt(t.toasts.pairedDetail, {ip: connected.ip}),
-      'success',
-      true
-    );
+  const handleAcceptPairing = async (device: Device) => {
+    try {
+      const connected = await connectService.acceptPairing(device);
+      connectService.addLog(
+        fmt(t.logEvents.pairingAccepted, {name: connected.name, ip: connected.ip})
+      );
+      setSelectedDeviceId(connected.id);
+      setIsPairingModalOpen(false);
+      setPairingTarget(null);
+    } catch (error) {
+      // Mantém o modal aberto para nova tentativa; o motivo também vai para os Logs de Rede.
+      connectService.addLog(`Pareamento recusado: ${(error as Error).message}`);
+    }
   };
 
   const handleRejectPairing = (device: Device) => {
-    connectService.rejectPairing(device);
+    void connectService.rejectPairing(device);
     connectService.addLog(fmt(t.logEvents.pairingRejected, {name: device.name}));
     setIsPairingModalOpen(false);
     setPairingTarget(null);
@@ -362,8 +457,8 @@ export default function App() {
     );
   };
 
-  const handleUnpair = (device: Device) => {
-    const unpaired = connectService.unpairDevice(device);
+  const handleUnpair = async (device: Device) => {
+    const unpaired = await connectService.unpairDevice(device);
     connectService.addLog(fmt(t.logEvents.deviceUnpaired, {name: device.name}));
     setDevices((prev) => prev.map((d) => (d.id === unpaired.id ? unpaired : d)));
     pushToast(
@@ -418,9 +513,9 @@ export default function App() {
 
   // File & URL Transfer
   const handleSendFiles = (
-    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>
+    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType; file?: File}>
   ) => {
-    connectService.sendFiles(selectedDevice, files);
+    void connectService.sendFiles(selectedDevice, files);
     connectService.addLog(
       fmt(t.logEvents.filesSent, {count: files.length, target: targetLabel})
     );
@@ -431,7 +526,7 @@ export default function App() {
       sizeLabel: file.sizeLabel,
       direction: 'sent',
       status: 'sending',
-      progress: 16,
+      progress: 0,
       timestamp: t.common.now,
       targetPath: '~/Downloads/Pad2PS Connect',
     }));
@@ -472,6 +567,7 @@ export default function App() {
   };
 
   const handleOpenFolder = (item: TransferItem) => {
+    void connectService.openDownloadsFolder();
     pushToast(
       t.toasts.folderTitle,
       `${item.targetPath ?? '~/Downloads/Pad2PS Connect'} (${item.name})`,

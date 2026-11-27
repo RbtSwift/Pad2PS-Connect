@@ -20,7 +20,9 @@ import type {TransferFileType, TransferItem} from '../types/connect';
 interface FileTransferModuleProps {
   deviceName: string | null;
   transfers: TransferItem[];
-  onSendFiles: (files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>) => void;
+  onSendFiles: (
+    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType; file?: File}>
+  ) => void;
   onSendUrl: (url: string) => void;
   onOpenFolder: (item: TransferItem) => void;
 }
@@ -75,6 +77,7 @@ export function FileTransferModule({
       name: f.name,
       sizeLabel: formatBytes(f.size),
       fileType: detectFileType(f.name),
+      file: f,
     }));
     onSendFiles(mapped);
   };

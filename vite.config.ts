@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Relative asset URLs are required by the Electron file:// shell and by Capacitor.
+    base: './',
     plugins: [
       react(),
       tailwindcss(),

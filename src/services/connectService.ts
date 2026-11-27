@@ -1,6 +1,13 @@
 /**
  * Camada única de integração e persistência do Pad2PS Connect.
- * Mantém os componentes visuais desacoplados para futura conexão com Electron IPC / Capacitor LAN.
+ *
+ * Toda a comunicação de rede local (UDP 1716 / TCP) é delegada ao backend nativo:
+ *  - Desktop (Linux/Windows): Electron IPC -> desktop/lan/*.cjs (Node)
+ *  - Android: plugin Capacitor Pad2PSConnect -> Java (UDP + TCP + AES-GCM)
+ *
+ * Quando nenhum bridge está disponível (build web puro), o serviço permanece
+ * funcional para preferências locais e registra a limitação nos Logs de Rede,
+ * sem inventar dispositivos.
  */
 
 import {
@@ -20,6 +27,13 @@ import {
   type TransferFileType,
 } from '../types/connect';
 import type {PairingModalMode} from '../components/PairingModal';
+import type {
+  BridgeDevice,
+  BridgeEvent,
+  BridgeFilePayload,
+  BridgeSpecs,
+  LanBridge,
+} from './lanProtocol';
 
 const STORAGE_KEYS = {
   generalSettings: 'pad2ps_connect_general_settings',
@@ -30,12 +44,19 @@ const STORAGE_KEYS = {
   onboardingDone: 'pad2ps_connect_onboarding_done',
 } as const;
 
+const MAX_INLINE_FILE_BYTES = 32 * 1024 * 1024;
+const SPECS_TTL_MS = 30_000;
+
 export type ConnectServiceEvent =
+  | {type: 'bridge:state'; available: boolean; kind: 'electron' | 'capacitor' | 'none'}
   | {type: 'scan:started'}
   | {type: 'scan:completed'; devices: Device[]}
+  | {type: 'devices:updated'; devices: Device[]}
+  | {type: 'device:updated'; device: Device}
   | {type: 'pairing:requested'; device: Device; mode: PairingModalMode}
+  | {type: 'pairing:incoming'; device: Device}
   | {type: 'pairing:accepted'; device: Device}
-  | {type: 'pairing:rejected'; device: Device}
+  | {type: 'pairing:rejected'; device: Device; reason?: string}
   | {type: 'device:unpaired'; device: Device}
   | {type: 'ping:sent'; device: Device}
   | {type: 'alarm:started'; device: Device}
@@ -45,12 +66,29 @@ export type ConnectServiceEvent =
       target: Device | null;
       files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>;
     }
+  | {
+      type: 'file:progress';
+      transferId: string;
+      direction: 'sent' | 'received';
+      name: string;
+      transferred: number;
+      total: number;
+      progress: number;
+    }
+  | {type: 'file:received'; name: string; path: string}
   | {type: 'url:sent'; target: Device | null; url: string}
+  | {type: 'url:received'; url: string}
   | {type: 'clipboard:synced'; target: Device | null; text: string}
+  | {type: 'clipboard:received'; text: string}
   | {type: 'remote:action'; target: Device | null; actionLabel: string}
   | {type: 'remote:text'; target: Device | null; text: string}
   | {type: 'remote:command'; target: Device | null; command: RemoteCommand}
-  | {type: 'media:control'; target: Device | null; action: 'play' | 'pause' | 'prev' | 'next' | 'seek' | 'volume' | 'mute'; value?: number}
+  | {
+      type: 'media:control';
+      target: Device | null;
+      action: 'play' | 'pause' | 'prev' | 'next' | 'seek' | 'volume' | 'mute';
+      value?: number;
+    }
   | {type: 'sms:sent'; target: Device | null; conversationId: string; text: string}
   | {type: 'sms:new'; target: Device | null; recipient: string; text: string}
   | {type: 'presentation:slide'; target: Device | null; slideNumber: number}
@@ -80,10 +118,180 @@ function safeWriteJson<T>(key: string, value: T): void {
   }
 }
 
+function emptySpecs(deviceType: 'pc' | 'mobile', deviceId: string, deviceName: string): DeviceSpecs {
+  return deviceType === 'mobile'
+    ? {
+        deviceId,
+        deviceName,
+        deviceType: 'mobile',
+        source: 'local',
+        collectedAt: null,
+        mobile: {
+          manufacturerAndModel: null,
+          androidVersion: null,
+          chipsetAndArch: null,
+          memoryRam: null,
+          internalStorage: null,
+          displayResolution: null,
+          batteryCapacityAndHealth: null,
+        },
+      }
+    : {
+        deviceId,
+        deviceName,
+        deviceType: 'pc',
+        source: 'local',
+        collectedAt: null,
+        pc: {
+          osAndArch: null,
+          processor: null,
+          memoryRam: null,
+          graphicsGpu: null,
+          storage: null,
+          motherboardOrModel: null,
+          displayResolution: null,
+        },
+      };
+}
+
+function toDevice(native: BridgeDevice): Device {
+  return {
+    id: native.id,
+    name: native.name,
+    os: native.os,
+    deviceType: native.deviceType,
+    kind: native.kind,
+    state: native.paired ? 'connected' : native.online === false ? 'offline' : 'available',
+    ip: native.ip,
+    battery: typeof native.battery === 'number' ? native.battery : null,
+    charging: Boolean(native.charging),
+    latencyMs: native.latencyMs,
+    lastSeen: new Date().toLocaleTimeString(),
+    pairingCode: native.pin,
+    fingerprint: native.fingerprint,
+  };
+}
+
+function specsFromBridge(specs: BridgeSpecs): DeviceSpecs {
+  return {
+    deviceId: specs.deviceId,
+    deviceName: specs.deviceName,
+    deviceType: specs.deviceType,
+    source: specs.source,
+    collectedAt: specs.collectedAt,
+    pc: specs.pc,
+    mobile: specs.mobile,
+  };
+}
+
+function detectNativeDeviceType(): 'pc' | 'mobile' {
+  if (typeof navigator === 'undefined') return 'pc';
+  const ua = navigator.userAgent.toLowerCase();
+  return ua.includes('android') || ua.includes('iphone') || ua.includes('ipad') ? 'mobile' : 'pc';
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('Falha ao ler arquivo local'));
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function detectBridge(): {bridge: LanBridge; kind: 'electron' | 'capacitor'} | null {
+  if (typeof window === 'undefined') return null;
+
+  const desktop = (window as unknown as {pad2psConnect?: LanBridge}).pad2psConnect;
+  if (desktop && typeof desktop.start === 'function') {
+    return {bridge: desktop, kind: 'electron'};
+  }
+
+  const capacitor = (
+    window as unknown as {
+      Capacitor?: {
+        Plugins?: Record<string, unknown>;
+        isNativePlatform?: () => boolean;
+      };
+    }
+  ).Capacitor;
+  const plugin = capacitor?.Plugins?.Pad2PSConnect as
+    | (Omit<LanBridge, 'onEvent'> & {
+        addListener?: (
+          eventName: string,
+          cb: (event: BridgeEvent) => void
+        ) => Promise<{remove: () => Promise<void>}> | {remove: () => Promise<void>};
+      })
+    | undefined;
+
+  if (plugin && typeof plugin.start === 'function') {
+    // O plugin Android devolve arrays embrulhados em JSObject; normaliza aqui.
+    const wrapped: LanBridge = {
+      ...plugin,
+      scan: async (opts?: {timeoutMs?: number}) => {
+        const result = (await plugin.scan?.(opts)) as unknown;
+        if (Array.isArray(result)) return result as BridgeDevice[];
+        const devices = (result as {devices?: BridgeDevice[]} | null)?.devices;
+        return Array.isArray(devices) ? devices : [];
+      },
+      getState: async () => {
+        const state = (await plugin.getState!()) as {
+          deviceId?: string;
+          sessionPin?: string;
+          devices?: BridgeDevice[];
+        } | null;
+        return {
+          deviceId: state?.deviceId ?? '',
+          sessionPin: state?.sessionPin ?? '',
+          devices: state?.devices ?? [],
+        };
+      },
+      onEvent: (cb) => {
+        let removed = false;
+        const handle = plugin.addListener?.('pad2psEvent', cb);
+        return () => {
+          if (removed) return;
+          removed = true;
+          void (async () => {
+            const resolved = await handle;
+            await resolved?.remove?.();
+          })();
+        };
+      },
+    } as LanBridge;
+    return {bridge: wrapped, kind: 'capacitor'};
+  }
+
+  return null;
+}
+
 class ConnectService {
   private listeners = new Set<ConnectServiceListener>();
   private scanTimer: number | null = null;
   private logs: NetworkLogEntry[] = [];
+
+  private bridge: LanBridge | null = null;
+  private bridgeKind: 'electron' | 'capacitor' | 'none' = 'none';
+  private started = false;
+  private starting: Promise<void> | null = null;
+
+  private localDeviceId = 'local-host';
+  private sessionPin = '';
+  private roster = new Map<string, Device>();
+
+  private localSpecsCache: DeviceSpecs | null = null;
+  private localSpecsAt = 0;
+  private remoteSpecsCache = new Map<string, DeviceSpecs>();
+
+  private pendingIncoming = new Set<string>();
+
+  constructor() {
+    void this.bootstrap();
+  }
 
   subscribe(listener: ConnectServiceListener): () => void {
     this.listeners.add(listener);
@@ -94,6 +302,206 @@ class ConnectService {
 
   private emit(event: ConnectServiceEvent): void {
     this.listeners.forEach((listener) => listener(event));
+  }
+
+  /* ---- Bridge lifecycle ---- */
+
+  private async bootstrap(): Promise<void> {
+    if (typeof window === 'undefined' || this.starting) return;
+
+    this.starting = (async () => {
+      const detected = detectBridge();
+      if (!detected) {
+        this.bridgeKind = 'none';
+        this.emit({type: 'bridge:state', available: false, kind: 'none'});
+        this.addLog(
+          'Bridge nativo indisponível (build web): descoberta UDP, pareamento e transferências exigem o app Desktop ou Android.'
+        );
+        return;
+      }
+
+      this.bridge = detected.bridge;
+      this.bridgeKind = detected.kind;
+      this.bridge.onEvent((event) => this.handleNativeEvent(event));
+
+      const settings = this.loadGeneralSettings();
+      try {
+        const result = await this.bridge.start({
+          deviceName: settings.deviceName,
+          deviceType: detectNativeDeviceType(),
+        });
+        this.started = true;
+        this.localDeviceId = result.deviceId;
+        this.sessionPin = result.sessionPin;
+        this.emit({type: 'bridge:state', available: true, kind: this.bridgeKind});
+        this.addLog(
+          `Serviço local iniciado (${detected.kind}) — porta TCP ${result.tcpPort} — IPs: ${
+            result.addresses.join(', ') || 'sem interface'
+          }`
+        );
+        await this.refreshInitialState();
+      } catch (error) {
+        this.addLog(`Falha ao iniciar serviço local: ${(error as Error).message}`);
+        this.emit({type: 'bridge:state', available: false, kind: 'none'});
+      }
+    })();
+
+    await this.starting;
+  }
+
+  private async refreshInitialState(): Promise<void> {
+    if (!this.bridge) return;
+    try {
+      const state = await this.bridge.getState();
+      this.localDeviceId = state.deviceId || this.localDeviceId;
+      this.sessionPin = state.sessionPin || this.sessionPin;
+      state.devices.forEach((native) => this.roster.set(native.id, toDevice(native)));
+      if (this.roster.size > 0) {
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+      }
+    } catch (error) {
+      this.addLog(`Falha ao ler estado do serviço local: ${(error as Error).message}`);
+    }
+  }
+
+  async ensureStarted(): Promise<boolean> {
+    if (!this.starting) {
+      await this.bootstrap();
+    } else {
+      await this.starting;
+    }
+    return this.started && Boolean(this.bridge);
+  }
+
+  getSessionPin(): string {
+    return this.sessionPin;
+  }
+
+  isNativeAvailable(): boolean {
+    return this.started && Boolean(this.bridge);
+  }
+
+  private handleNativeEvent(event: BridgeEvent): void {
+    switch (event.type) {
+      case 'device': {
+        const device = toDevice(event.device);
+        this.roster.set(device.id, device);
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+        this.emit({type: 'device:updated', device});
+        break;
+      }
+      case 'device:lost': {
+        const current = this.roster.get(event.id);
+        if (!current) break;
+        const offline: Device = {...current, state: current.state === 'connected' ? 'connected' : 'offline'};
+        this.roster.set(event.id, offline);
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+        break;
+      }
+      case 'pairing:incoming': {
+        const device = toDevice({...event.device, paired: false});
+        this.pendingIncoming.add(device.id);
+        this.roster.set(device.id, device);
+        this.addLog(`Solicitação de pareamento recebida de ${device.name} (${device.ip})`);
+        this.emit({type: 'pairing:incoming', device});
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+        break;
+      }
+      case 'pairing:accepted': {
+        const device = toDevice({...event.device, paired: true});
+        this.pendingIncoming.delete(device.id);
+        this.roster.set(device.id, device);
+        this.addLog(`Pareamento confirmado com ${device.name} (${device.ip})`);
+        this.emit({type: 'pairing:accepted', device});
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+        break;
+      }
+      case 'pairing:rejected': {
+        const device = toDevice({...event.device, paired: false});
+        this.pendingIncoming.delete(device.id);
+        this.addLog(
+          `Pareamento recusado por ${device.name}${event.reason ? `: ${event.reason}` : ''}`
+        );
+        this.emit({type: 'pairing:rejected', device, reason: event.reason});
+        break;
+      }
+      case 'ping': {
+        const current = this.roster.get(event.device.id) ?? toDevice(event.device);
+        const updated: Device = {...current, latencyMs: event.latencyMs, lastSeen: new Date().toLocaleTimeString()};
+        this.roster.set(updated.id, updated);
+        this.addLog(`Ping ${updated.name}: ${event.latencyMs} ms`);
+        this.emit({type: 'device:updated', device: updated});
+        this.emit({type: 'devices:updated', devices: this.getDevices()});
+        break;
+      }
+      case 'file:progress': {
+        const progress = event.total > 0 ? Math.min(100, Math.round((event.transferred / event.total) * 100)) : 0;
+        this.emit({
+          type: 'file:progress',
+          transferId: event.transferId,
+          direction: event.direction,
+          name: event.name,
+          transferred: event.transferred,
+          total: event.total,
+          progress,
+        });
+        if (progress === 100) {
+          this.addLog(
+            `${event.direction === 'sent' ? 'Envio' : 'Recebimento'} concluído: ${event.name} (${event.total} bytes)`
+          );
+        }
+        break;
+      }
+      case 'file:received': {
+        this.addLog(`Arquivo recebido: ${event.name} -> ${event.path}`);
+        this.emit({type: 'file:received', name: event.name, path: event.path});
+        break;
+      }
+      case 'clipboard': {
+        this.addLog(`Área de transferência sincronizada (${event.text.length} caracteres recebidos)`);
+        this.emit({type: 'clipboard:received', text: event.text});
+        break;
+      }
+      case 'url': {
+        this.addLog(`Link recebido e aberto no navegador: ${event.url}`);
+        this.emit({type: 'url:received', url: event.url});
+        break;
+      }
+      case 'alarm': {
+        this.addLog(`Alarme remoto acionado${event.device ? ` por ${event.device.name}` : ''}`);
+        if (event.device) this.emit({type: 'alarm:started', device: toDevice(event.device)});
+        break;
+      }
+      case 'specs': {
+        const specs = specsFromBridge(event.specs);
+        if (event.scope === 'local') {
+          this.localSpecsCache = specs;
+          this.localSpecsAt = Date.now();
+          this.emit({type: 'specs:local_requested', specs});
+        } else {
+          const deviceId = event.deviceId ?? specs.deviceId;
+          this.remoteSpecsCache.set(deviceId, specs);
+          this.emit({
+            type: 'specs:remote_requested',
+            target: this.roster.get(deviceId) ?? null,
+            specs,
+          });
+        }
+        break;
+      }
+      case 'log':
+        this.addLog(event.message);
+        break;
+      case 'error':
+        this.addLog(`Erro: ${event.message}`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private getDevices(): Device[] {
+    return [...this.roster.values()];
   }
 
   /* ---- LocalStorage Persistence ---- */
@@ -117,6 +525,11 @@ class ConnectService {
 
   saveGeneralSettings(settings: GeneralSettings): void {
     safeWriteJson(STORAGE_KEYS.generalSettings, settings);
+    if (this.started && this.bridge) {
+      void this.bridge
+        .start({deviceName: settings.deviceName, deviceType: detectNativeDeviceType()})
+        .catch(() => undefined);
+    }
   }
 
   loadAutomations(): AutomationRule[] {
@@ -138,10 +551,7 @@ class ConnectService {
   }
 
   loadEnabledPlugins(): Record<PluginId, boolean> {
-    const saved = safeReadJson<Partial<Record<PluginId, boolean>>>(
-      STORAGE_KEYS.enabledPlugins,
-      {}
-    );
+    const saved = safeReadJson<Partial<Record<PluginId, boolean>>>(STORAGE_KEYS.enabledPlugins, {});
     return {...DEFAULT_ENABLED_PLUGINS, ...saved};
   }
 
@@ -181,7 +591,7 @@ class ConnectService {
     }
   }
 
-  /* ---- Diagnostic Network Logs (Zero-Data initial state) ---- */
+  /* ---- Diagnostic Network Logs ---- */
 
   addLog(message: string): NetworkLogEntry {
     const trimmed = message.trim();
@@ -210,77 +620,291 @@ class ConnectService {
     this.emit({type: 'logs:cleared'});
   }
 
-  /* ---- Local Network Actions (Ready for Electron IPC / Capacitor Bridge) ---- */
+  /* ---- LAN discovery ---- */
 
   scanNetwork(knownDevices: Device[], onDone: (discovered: Device[]) => void): void {
     this.emit({type: 'scan:started'});
-    if (this.scanTimer !== null) {
-      window.clearTimeout(this.scanTimer);
+
+    if (!this.started || !this.bridge) {
+      if (this.scanTimer !== null) window.clearTimeout(this.scanTimer);
+      this.scanTimer = window.setTimeout(() => {
+        this.scanTimer = null;
+        this.emit({type: 'scan:completed', devices: knownDevices});
+        onDone(knownDevices);
+      }, 400);
+      return;
     }
-    this.scanTimer = window.setTimeout(() => {
-      this.scanTimer = null;
-      this.emit({type: 'scan:completed', devices: knownDevices});
-      onDone(knownDevices);
-    }, 1100);
+
+    const bridge = this.bridge;
+    void bridge
+      .scan()
+      .then((found) => {
+        const merged = this.mergeRoster(found, knownDevices);
+        this.addLog(
+          `Varredura UDP 1716 concluída: ${found.length} dispositivo(s) anunciando na rede local`
+        );
+        this.emit({type: 'devices:updated', devices: merged});
+        this.emit({type: 'scan:completed', devices: merged});
+        onDone(merged);
+      })
+      .catch((error: Error) => {
+        this.addLog(`Falha na varredura UDP: ${error.message}`);
+        this.emit({type: 'scan:completed', devices: knownDevices});
+        onDone(knownDevices);
+      });
   }
+
+  private mergeRoster(found: BridgeDevice[], known: Device[]): Device[] {
+    const merged = new Map<string, Device>();
+    known.forEach((device) => merged.set(device.id, device));
+    found.forEach((native) => {
+      const previous = merged.get(native.id);
+      const device = toDevice(native);
+      merged.set(native.id, {
+        ...device,
+        latencyMs: previous?.latencyMs ?? device.latencyMs,
+        state: device.state === 'available' && previous?.state === 'connected' ? 'connected' : device.state,
+      });
+    });
+    found.forEach((native) => this.roster.set(native.id, merged.get(native.id) as Device));
+    return [...merged.values()];
+  }
+
+  /* ---- Pairing ---- */
 
   requestPairing(device: Device, mode: PairingModalMode): void {
     this.emit({type: 'pairing:requested', device, mode});
   }
 
-  acceptPairing(device: Device): Device {
-    const connected: Device = {...device, state: 'connected'};
+  async acceptPairing(device: Device): Promise<Device> {
+    if (!this.started || !this.bridge) {
+      this.addLog('Pareamento indisponível: bridge nativo ausente.');
+      throw new Error('Bridge nativo indisponível para pareamento');
+    }
+
+    const inbound = this.pendingIncoming.has(device.id);
+    const result = inbound
+      ? await this.bridge.acceptPairing({deviceId: device.id, pin: device.pairingCode})
+      : await this.bridge.pair({deviceId: device.id, pin: device.pairingCode});
+
+    if (!result || result.ok === false) {
+      const reason = result?.error ?? 'PIN inválido ou dispositivo inacessível';
+      this.addLog(`Pareamento com ${device.name} falhou: ${reason}`);
+      this.emit({type: 'pairing:rejected', device, reason});
+      throw new Error(reason);
+    }
+
+    const connected = toDevice({...(result.device ?? this.toBridge(device)), paired: true});
+    connected.state = 'connected';
+    this.pendingIncoming.delete(device.id);
+    this.roster.set(connected.id, connected);
+    this.addLog(`Chaves trocadas e pareamento concluído com ${connected.name} (${connected.ip})`);
     this.emit({type: 'pairing:accepted', device: connected});
+    this.emit({type: 'devices:updated', devices: this.getDevices()});
     return connected;
   }
 
-  rejectPairing(device: Device): void {
+  async rejectPairing(device: Device): Promise<void> {
+    this.pendingIncoming.delete(device.id);
+    if (this.bridge && this.started) {
+      try {
+        await this.bridge.rejectPairing({deviceId: device.id});
+      } catch {
+        // Registro é apenas informativo; a sessão remota expira sozinha.
+      }
+    }
     this.emit({type: 'pairing:rejected', device});
   }
 
-  unpairDevice(device: Device): Device {
+  async unpairDevice(device: Device): Promise<Device> {
+    if (this.bridge && this.started) {
+      try {
+        await this.bridge.unpair({deviceId: device.id});
+      } catch (error) {
+        this.addLog(`Falha ao remover pareamento de ${device.name}: ${(error as Error).message}`);
+      }
+    }
     const available: Device = {...device, state: 'available'};
+    this.roster.set(available.id, available);
     this.emit({type: 'device:unpaired', device: available});
+    this.emit({type: 'devices:updated', devices: this.getDevices()});
     return available;
   }
 
+  private toBridge(device: Device): BridgeDevice {
+    return {
+      id: device.id,
+      name: device.name,
+      deviceType: device.deviceType,
+      kind: device.kind,
+      os: device.os,
+      ip: device.ip,
+      port: 0,
+      fingerprint: device.fingerprint,
+      pin: device.pairingCode,
+      battery: device.battery,
+      charging: device.charging,
+      paired: device.state === 'connected',
+    };
+  }
+
+  /* ---- Ping & Find device ---- */
+
   sendPing(device: Device): void {
     this.emit({type: 'ping:sent', device});
+    if (!this.bridge || !this.started) {
+      this.addLog(`Ping não enviado: bridge nativo ausente (${device.name}).`);
+      return;
+    }
+    void this.bridge.ping({deviceId: device.id}).catch((error: Error) => {
+      this.addLog(`Ping para ${device.name} falhou: ${error.message}`);
+    });
   }
 
   ringDevice(device: Device): void {
     this.emit({type: 'alarm:started', device});
+    if (!this.bridge || !this.started) {
+      this.addLog(`Alarme não enviado: bridge nativo ausente (${device.name}).`);
+      return;
+    }
+    void this.bridge.ring({deviceId: device.id, durationMs: 20_000}).catch((error: Error) => {
+      this.addLog(`Alarme em ${device.name} falhou: ${error.message}`);
+    });
   }
 
   stopRinging(): void {
+    if (this.bridge && this.started) {
+      void this.bridge.stopRing().catch(() => undefined);
+    }
     this.emit({type: 'alarm:stopped'});
   }
 
-  sendFiles(
+  /* ---- Transfers ---- */
+
+  async sendFiles(
     target: Device | null,
-    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>
-  ): void {
-    this.emit({type: 'files:sent', target, files});
+    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType; file?: File}>
+  ): Promise<void> {
+    this.emit({
+      type: 'files:sent',
+      target,
+      files: files.map(({name, sizeLabel, fileType}) => ({name, sizeLabel, fileType})),
+    });
+
+    if (!target) {
+      this.addLog('Envio cancelado: nenhum dispositivo conectado selecionado.');
+      return;
+    }
+    if (!this.bridge || !this.started) {
+      this.addLog('Envio cancelado: bridge nativo ausente (build web).');
+      return;
+    }
+
+    const payloads: BridgeFilePayload[] = [];
+    for (const entry of files) {
+      const file = entry.file;
+      if (!file) continue;
+      const nativePath = this.bridge.getFilePath?.(file) ?? null;
+      if (nativePath) {
+        payloads.push({name: file.name, path: nativePath, size: file.size});
+      } else if (file.size <= MAX_INLINE_FILE_BYTES) {
+        payloads.push({name: file.name, size: file.size, data: await fileToBase64(file)});
+      } else {
+        this.addLog(
+          `Arquivo grande demais para envio inline (${entry.name}): use o app Desktop para streams direto do disco.`
+        );
+      }
+    }
+
+    if (payloads.length === 0) {
+      this.addLog('Nenhum arquivo válido para enviar.');
+      return;
+    }
+
+    try {
+      await this.bridge.sendFiles({deviceId: target.id, files: payloads});
+      this.addLog(`Transferência iniciada para ${target.name}: ${payloads.length} arquivo(s).`);
+    } catch (error) {
+      this.addLog(`Falha ao enviar arquivos para ${target.name}: ${(error as Error).message}`);
+    }
   }
 
   sendUrl(target: Device | null, url: string): void {
     this.emit({type: 'url:sent', target, url});
+    this.dispatchText(target, 'url', url);
   }
 
   syncClipboard(target: Device | null, text: string): void {
     this.emit({type: 'clipboard:synced', target, text});
+    if (this.bridge && this.started) {
+      void this.bridge.writeClipboard({text}).catch(() => undefined);
+    }
+    this.dispatchText(target, 'clipboard', text);
+  }
+
+  setClipboardAutoSync(enabled: boolean): void {
+    if (this.bridge && this.started) {
+      void this.bridge.startClipboardSync({enabled});
+      this.addLog(`Sincronização automática de clipboard ${enabled ? 'ativada' : 'desativada'}.`);
+    }
+  }
+
+  async writeClipboard(text: string): Promise<void> {
+    if (this.bridge && this.started) {
+      await this.bridge.writeClipboard({text});
+    }
+  }
+
+  /** Abre a pasta real de downloads no gerenciador de arquivos do sistema. */
+  async openDownloadsFolder(): Promise<void> {
+    if (this.bridge && this.started && typeof this.bridge.openDownloads === 'function') {
+      try {
+        const result = await this.bridge.openDownloads();
+        if (typeof result === 'string' && result) {
+          this.addLog(`Falha ao abrir a pasta de downloads: ${result}`);
+        }
+      } catch (error) {
+        this.addLog(`Falha ao abrir a pasta de downloads: ${(error as Error).message}`);
+      }
+      return;
+    }
+    this.addLog('Abrir pasta disponível apenas no app Desktop (Downloads/Pad2PS Connect).');
+  }
+
+  private dispatchText(
+    target: Device | null,
+    kind: 'clipboard' | 'url' | 'input' | 'command' | 'media' | 'shortcut' | 'slide' | 'sms' | 'filedownload',
+    text?: string,
+    value?: number
+  ): void {
+    if (!target) {
+      this.addLog('Ação remota ignorada: nenhum dispositivo selecionado.');
+      return;
+    }
+    if (!this.bridge || !this.started) {
+      this.addLog(`Ação "${kind}" não enviada: bridge nativo ausente.`);
+      return;
+    }
+    void this.bridge
+      .sendText({deviceId: target.id, kind, text, value})
+      .catch((error: Error) => {
+        this.addLog(`Falha ao enviar "${kind}" para ${target.name}: ${error.message}`);
+      });
   }
 
   sendTouchpadAction(target: Device | null, actionLabel: string): void {
     this.emit({type: 'remote:action', target, actionLabel});
+    this.dispatchText(target, 'shortcut', actionLabel);
   }
 
   sendRemoteText(target: Device | null, text: string): void {
     this.emit({type: 'remote:text', target, text});
+    this.dispatchText(target, 'input', text);
   }
 
   executeRemoteCommand(target: Device | null, command: RemoteCommand): void {
     this.emit({type: 'remote:command', target, command});
+    this.dispatchText(target, 'command', command.command);
   }
 
   controlMedia(
@@ -289,116 +913,103 @@ class ConnectService {
     value?: number
   ): void {
     this.emit({type: 'media:control', target, action, value});
+    this.dispatchText(target, 'media', action, value);
   }
 
   sendSms(target: Device | null, conversationId: string, text: string): void {
     this.emit({type: 'sms:sent', target, conversationId, text});
+    this.dispatchText(target, 'sms', text);
   }
 
   startNewSms(target: Device | null, recipient: string, text: string): void {
     this.emit({type: 'sms:new', target, recipient, text});
+    this.dispatchText(target, 'sms', `${recipient}: ${text}`);
   }
 
   sendPresentationSlide(target: Device | null, slideNumber: number): void {
     this.emit({type: 'presentation:slide', target, slideNumber});
+    this.dispatchText(target, 'slide', String(slideNumber), slideNumber);
   }
 
   downloadRemoteFile(target: Device | null, entry: RemoteFsEntry, fullPath: string): void {
     this.emit({type: 'sftp:download', target, entry, fullPath});
+    this.dispatchText(target, 'filedownload', fullPath);
   }
 
+  /* ---- Device specifications ---- */
+
   /**
-   * Lê a ficha técnica local.
-   * Mantém campos como null até que o bridge nativo (Electron / Capacitor) forneça a leitura real.
+   * Ficha técnica local (leitura real no backend: os/CPU/RAM/GPU/disco/bateria).
+   * Retorna o último instantâneo e agenda uma nova leitura quando expirado.
    */
   getLocalSpecs(hostInfo: HostMachineInfo, fallbackName: string): DeviceSpecs {
-    const deviceName = hostInfo.customName || fallbackName;
-    const specs: DeviceSpecs =
-      hostInfo.deviceType === 'mobile'
-        ? {
-            deviceId: 'local-host',
-            deviceName,
-            deviceType: 'mobile',
-            source: 'local',
-            collectedAt: null,
-            mobile: {
-              manufacturerAndModel: null,
-              androidVersion: null,
-              chipsetAndArch: null,
-              memoryRam: null,
-              internalStorage: null,
-              displayResolution: null,
-              batteryCapacityAndHealth: null,
-            },
-          }
-        : {
-            deviceId: 'local-host',
-            deviceName,
-            deviceType: 'pc',
-            source: 'local',
-            collectedAt: null,
-            pc: {
-              osAndArch: null,
-              processor: null,
-              memoryRam: null,
-              graphicsGpu: null,
-              storage: null,
-              motherboardOrModel: null,
-              displayResolution: null,
-            },
-          };
+    const deviceName = hostInfo.customName || fallbackName || 'Pad2PS Connect';
+    const base =
+      this.localSpecsCache && this.localSpecsCache.deviceType === hostInfo.deviceType
+        ? {...this.localSpecsCache}
+        : emptySpecs(hostInfo.deviceType, this.localDeviceId, deviceName);
+
+    const specs: DeviceSpecs = {
+      ...base,
+      deviceId: this.localDeviceId,
+      deviceName,
+      deviceType: hostInfo.deviceType,
+      source: 'local',
+    };
+
+    if (Date.now() - this.localSpecsAt > SPECS_TTL_MS) {
+      void this.refreshLocalSpecs();
+    }
 
     this.emit({type: 'specs:local_requested', specs});
     return specs;
   }
 
-  /**
-   * Solicita a ficha técnica do dispositivo pareado/conectado pela rede local.
-   * Retorna null quando nenhum dispositivo conectado está disponível.
-   */
+  private async refreshLocalSpecs(): Promise<void> {
+    if (!this.bridge || !this.started) return;
+    this.localSpecsAt = Date.now();
+    try {
+      const specs = await this.bridge.getLocalSpecs();
+      const parsed = specsFromBridge(specs);
+      parsed.source = 'local';
+      this.localSpecsCache = parsed;
+      this.localSpecsAt = Date.now();
+      this.emit({type: 'specs:local_requested', specs: parsed});
+    } catch (error) {
+      this.addLog(`Falha ao ler especificações locais: ${(error as Error).message}`);
+    }
+  }
+
   requestRemoteSpecs(device: Device | null): DeviceSpecs | null {
     if (!device || device.state !== 'connected') {
       this.emit({type: 'specs:remote_requested', target: device, specs: null});
       return null;
     }
 
-    const specs: DeviceSpecs =
-      device.deviceType === 'mobile'
-        ? {
-            deviceId: device.id,
-            deviceName: device.name,
-            deviceType: 'mobile',
-            source: 'remote',
-            collectedAt: null,
-            mobile: {
-              manufacturerAndModel: null,
-              androidVersion: null,
-              chipsetAndArch: null,
-              memoryRam: null,
-              internalStorage: null,
-              displayResolution: null,
-              batteryCapacityAndHealth: null,
-            },
-          }
-        : {
-            deviceId: device.id,
-            deviceName: device.name,
-            deviceType: 'pc',
-            source: 'remote',
-            collectedAt: null,
-            pc: {
-              osAndArch: null,
-              processor: null,
-              memoryRam: null,
-              graphicsGpu: null,
-              storage: null,
-              motherboardOrModel: null,
-              displayResolution: null,
-            },
-          };
+    const cached = this.remoteSpecsCache.get(device.id);
+    if (cached) {
+      this.emit({type: 'specs:remote_requested', target: device, specs: cached});
+      return cached;
+    }
 
-    this.emit({type: 'specs:remote_requested', target: device, specs});
-    return specs;
+    if (this.bridge && this.started) {
+      void this.bridge
+        .requestRemoteSpecs({deviceId: device.id})
+        .then((specs) => {
+          if (!specs) return;
+          const parsed = specsFromBridge(specs);
+          parsed.source = 'remote';
+          this.remoteSpecsCache.set(device.id, parsed);
+          this.emit({type: 'specs:remote_requested', target: device, specs: parsed});
+        })
+        .catch((error: Error) => {
+          this.addLog(`Falha ao solicitar especificações de ${device.name}: ${error.message}`);
+        });
+    }
+
+    const skeleton = emptySpecs(device.deviceType, device.id, device.name);
+    skeleton.source = 'remote';
+    return skeleton;
   }
 
   /** Reproduz um bipe discreto se notificações sonoras estiverem habilitadas. */

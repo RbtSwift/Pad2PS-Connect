@@ -75,7 +75,9 @@ interface MobileLayoutProps {
   onOpenGeneralSettings: () => void;
   onOpenPluginSettings: () => void;
   onUnpair: (device: Device) => void;
-  onSendFiles: (files: Array<{name: string; sizeLabel: string; fileType: TransferFileType}>) => void;
+  onSendFiles: (
+    files: Array<{name: string; sizeLabel: string; fileType: TransferFileType; file?: File}>
+  ) => void;
   onSendUrl: (url: string) => void;
   onOpenFolder: (item: TransferItem) => void;
   onToggleClipboardAutoSync: () => void;

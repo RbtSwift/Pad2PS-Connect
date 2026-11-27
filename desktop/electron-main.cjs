@@ -1,0 +1,162 @@
+'use strict';
+
+/**
+ * Processo principal do Pad2PS Connect (Desktop Linux/Windows).
+ * Sobe a camada de rede local e expõe via IPC para a interface React.
+ */
+
+const {app, BrowserWindow, ipcMain, clipboard, shell, screen, Notification} = require('electron');
+const path = require('path');
+const {LanService} = require('./lan/service.cjs');
+
+let mainWindow = null;
+let service = null;
+let clipboardTimer = null;
+let lastClipboardText = '';
+
+function downloadsFolder() {
+  return path.join(app.getPath('downloads'), 'Pad2PS Connect');
+}
+
+function sendToRenderer(event) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pad2ps:event', event);
+  }
+}
+
+function notify(title, body) {
+  try {
+    if (Notification.isSupported()) new Notification({title, body}).show();
+  } catch {
+    // Notificações podem estar bloqueadas pelo ambiente desktop.
+  }
+}
+
+function createService() {
+  service = new LanService({userDataDir: app.getPath('userData'), downloadsDir: downloadsFolder()});
+
+  service.on('event', (event) => {
+    switch (event.type) {
+      case 'clipboard':
+        lastClipboardText = event.text;
+        clipboard.writeText(event.text);
+        break;
+      case 'url':
+        if (/^https?:\/\//i.test(event.url)) void shell.openExternal(event.url).catch(() => undefined);
+        break;
+      case 'file:received':
+        notify('Pad2PS Connect', `Arquivo recebido: ${event.name}`);
+        break;
+      case 'alarm':
+        notify('Pad2PS Connect', `Alarme remoto${event.device ? ` de ${event.device.name}` : ''}`);
+        break;
+      case 'pairing:incoming':
+        notify('Pad2PS Connect', `${event.device.name} quer parear com este computador`);
+        break;
+      default:
+        break;
+    }
+    sendToRenderer(event);
+  });
+
+  clipboardTimer = setInterval(() => {
+    if (!service || !service.clipboardSyncEnabled || !service.hasReadySessions()) return;
+    const text = clipboard.readText();
+    if (text && text !== lastClipboardText) {
+      lastClipboardText = text;
+      service.broadcastClipboard(text);
+      sendToRenderer({type: 'clipboard', text});
+    }
+  }, 1500);
+  if (clipboardTimer.unref) clipboardTimer.unref();
+}
+
+const handlers = {
+  'lan:start': (options) => service.start(options || {}),
+  'lan:stop': () => service.stop(),
+  'lan:scan': (options) => service.scan((options && options.timeoutMs) || 3000),
+  'lan:getState': () => service.getState(),
+  'lan:pair': (options) => service.pair(options || {}),
+  'lan:acceptPairing': (options) => service.acceptPairing(options || {}),
+  'lan:rejectPairing': (options) => service.rejectPairing(options || {}),
+  'lan:unpair': (options) => service.unpair(options || {}),
+  'lan:ping': (options) => service.ping(options || {}),
+  'lan:ring': (options) => service.ring(options || {}),
+  'lan:stopRing': () => service.stopRing(),
+  'lan:sendFiles': (options) => service.sendFiles(options || {}),
+  'lan:sendText': (options) => service.sendText(options || {}),
+  'lan:getLocalSpecs': () => service.getLocalSpecs(),
+  'lan:requestRemoteSpecs': (options) => service.requestRemoteSpecs(options || {}),
+  'lan:startClipboardSync': (options) => service.setClipboardSync(Boolean(options && options.enabled)),
+  'lan:writeClipboard': (options) => {
+    const text = String((options && options.text) || '');
+    clipboard.writeText(text);
+    lastClipboardText = text;
+    return {ok: true};
+  },
+  'lan:openDownloads': () => shell.openPath(downloadsFolder()),
+};
+
+function registerIpc() {
+  Object.entries(handlers).forEach(([channel, handler]) => {
+    ipcMain.handle(channel, async (_event, payload) => handler(payload));
+  });
+}
+
+function createWindow() {
+  const display = screen.getPrimaryDisplay();
+  if (service) {
+    service.setDisplay({
+      width: display.size.width,
+      height: display.size.height,
+      scaleFactor: display.scaleFactor,
+    });
+  }
+
+  mainWindow = new BrowserWindow({
+    title: 'Pad2PS Connect',
+    width: 1280,
+    height: 860,
+    minWidth: 380,
+    minHeight: 520,
+    autoHideMenuBar: true,
+    backgroundColor: '#09090B',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'electron-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({url}) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => undefined);
+    return {action: 'deny'};
+  });
+
+  mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(() => {
+  registerIpc();
+  createService();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('will-quit', () => {
+  clearInterval(clipboardTimer);
+  clipboardTimer = null;
+  if (service) void service.stop().catch(() => undefined);
+});

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Pad2PS Connect
+GenericName=Local Network Integration
+Comment=Integração em rede local entre PC e Android (arquivos, clipboard, controle remoto)
+Exec=pad2ps-connect %U
+Icon=com.rbtswift.pad2psconnect
+Terminal=false
+Type=Application
+Categories=Utility;Network;
+Keywords=lan;wifi;transfer;clipboard;android;pad2ps;
+StartupWMClass=Pad2PS Connect

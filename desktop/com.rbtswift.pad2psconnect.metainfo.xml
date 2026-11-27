@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.rbtswift.pad2psconnect</id>
+  <name>Pad2PS Connect</name>
+  <summary>Integração em rede local entre PC e Android</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer_name>Pad2PS (Ravi Rosa)</developer_name>
+  <url type="homepage">https://github.com/RbtSwift/Pad2PS-Connect</url>
+  <url type="bugtracker">https://github.com/RbtSwift/Pad2PS-Connect/issues</url>
+  <description>
+    <p>
+      Pad2PS Connect conecta computadores Linux/Windows e celulares Android na mesma rede
+      Wi-Fi ou LAN, sem servidores, contas ou custos: a descoberta usa UDP 1716, o pareamento
+      usa PIN de 6 dígitos com troca de chaves ECDH e as sessões são cifradas com AES-256-GCM.
+    </p>
+    <p>Recursos: transferência de arquivos e links, clipboard sincronizado, ping de latência, alarme de localização, ficha técnica real do dispositivo e logs de rede.</p>
+  </description>
+  <launchable type="desktop-id">com.rbtswift.pad2psconnect.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+    <category>Network</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-26">
+      <description>
+        <p>Primeira versão de teste: descoberta UDP, pareamento por PIN/QR, transferências reais, clipboard, alarme e especificações do dispositivo.</p>
+      </description>
+    </release>
+  </releases>
+</component>

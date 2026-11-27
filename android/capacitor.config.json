@@ -1,0 +1,12 @@
+{
+  "appId": "com.rbtswift.pad2psconnect",
+  "appName": "Pad2PS Connect",
+  "webDir": "../dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true
+  }
+}

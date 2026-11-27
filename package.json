@@ -1,21 +1,39 @@
 {
-  "name": "react-example",
+  "name": "pad2ps-connect",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
+  "description": "Pad2PS Connect — integração em rede local (Wi-Fi/LAN) entre PC (Linux/Windows) e Android: transferência de arquivos, clipboard, controle remoto e descoberta UDP.",
+  "author": {
+    "name": "Pad2PS (Ravi Rosa)",
+    "email": "pad2ps@eusolravi.com.br"
+  },
+  "homepage": "https://github.com/RbtSwift/Pad2PS-Connect",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RbtSwift/Pad2PS-Connect.git"
+  },
+  "license": "MIT",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "vite --port=3000 --host=127.0.0.1",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "desktop:install": "cd desktop && npm install",
+    "desktop:dev": "npm run build && cd desktop && npm start",
+    "desktop:pack:linux": "npm run build && cd desktop && npm run pack:linux",
+    "desktop:pack:win": "npm run build && cd desktop && npm run pack:win",
+    "desktop:flatpak": "bash scripts/build-flatpak.sh",
+    "desktop:rpm": "npm run build && cd desktop && npm run pack:rpm",
+    "android:install": "cd android && npm install",
+    "android:sync": "npm run build && cd android && npx cap sync android",
+    "android:apk": "npm run android:sync && cd android/android && ./gradlew assembleRelease",
+    "android:aab": "npm run android:sync && cd android/android && ./gradlew bundleRelease"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
-    "dotenv": "^17.2.3",
-    "express": "^4.21.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "qrcode.react": "^4.2.0",
@@ -28,10 +46,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

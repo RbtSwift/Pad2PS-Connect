@@ -1,0 +1,97 @@
+{
+  "name": "pad2ps-connect-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "main": "electron-main.cjs",
+  "description": "Pad2PS Connect — integração em rede local entre PC e Android",
+  "author": {
+    "name": "Pad2PS (Ravi Rosa)",
+    "email": "pad2ps@eusolravi.com.br"
+  },
+  "homepage": "https://github.com/RbtSwift/Pad2PS-Connect",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RbtSwift/Pad2PS-Connect.git"
+  },
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "prepare-web": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.cpSync('../dist','dist',{recursive:true});\"",
+    "pack:linux": "npm run prepare-web && electron-builder --linux AppImage dir --publish never && bash ../scripts/build-linux-packages.sh",
+    "pack:rpm": "npm run prepare-web && electron-builder --linux dir --publish never && bash ../scripts/build-linux-packages.sh rpm",
+    "pack:deb": "npm run prepare-web && electron-builder --linux dir --publish never && bash ../scripts/build-linux-packages.sh deb",
+    "pack:appimage": "npm run prepare-web && electron-builder --linux AppImage --publish never",
+    "pack:win": "npm run prepare-web && electron-builder --win nsis portable --publish never",
+    "pack:dir": "npm run prepare-web && electron-builder --linux dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.rbtswift.pad2psconnect",
+    "productName": "Pad2PS Connect",
+    "copyright": "Copyright © 2026 Pad2PS (Ravi Rosa)",
+    "artifactName": "Pad2PS-Connect-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "lan/**/*",
+      "electron-main.cjs",
+      "electron-preload.cjs",
+      "package.json"
+    ],
+    "linux": {
+      "executableName": "pad2ps-connect",
+      "category": "Utility;Network",
+      "icon": "build/icon.png",
+      "vendor": "Pad2PS",
+      "maintainer": "Pad2PS (Ravi Rosa) <pad2ps@eusolravi.com.br>",
+      "synopsis": "Integração em rede local entre PC e Android",
+      "description": "Pad2PS Connect descobre dispositivos na rede local via UDP, pareia por PIN/QR com criptografia ECDH + AES-GCM e transfere arquivos, links, clipboard e comandos entre PC (Linux/Windows) e Android — 100% offline.",
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ]
+    },
+    "appImage": {
+      "artifactName": "Pad2PS-Connect-${version}-x86_64.${ext}"
+    },
+    "deb": {
+      "artifactName": "Pad2PS-Connect-${version}-amd64.${ext}",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libsecret-1-0"
+      ]
+    },
+    "rpm": {
+      "artifactName": "Pad2PS-Connect-${version}-x86_64.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "legalTrademarks": "Pad2PS",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "Pad2PS-Connect-${version}-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "portable": {
+      "artifactName": "Pad2PS-Connect-${version}-Portable.${ext}"
+    }
+  }
+}
