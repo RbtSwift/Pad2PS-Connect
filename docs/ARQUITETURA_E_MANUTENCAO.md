@@ -138,7 +138,8 @@ App Signing**, acrescente também o SHA-256 da chave do Play Console ao mesmo ar
 3. Escreva `RELEASE_NOTES.md` **em PT-BR e inglês**.
 4. Rode `npm run lint`, `npm run build`, `npm run android:sync`, e os empacotamentos por plataforma
    (`MANUAL_EMPACOTAMENTO.md`).
-5. Copie o APK/AAB para `android/artifacts/`, publique a release com os 8 assets e anuncie no Discord.
+5. Copie o APK/AAB para `android/artifacts/`, publique a release com os 9 assets (AppImage, deb, rpm,
+   flatpak, linux tar.gz, Setup.exe, Portable.exe, APK e AAB) e anuncie no Discord.
 6. Teste em aparelho real: pareamento (mesmo código nos dois), recusa, QR, notificações e gravação em
    `Downloads/Pad2PS-Connect`.
 
