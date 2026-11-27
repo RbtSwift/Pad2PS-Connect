@@ -16,7 +16,8 @@ npm run build
 (cd desktop && npm run prepare-web && npx electron-builder --linux dir --publish never)
 
 cd desktop
-flatpak-builder --force-clean --user --install-deps-from=flathub \
+flatpak-builder --force-clean --user --default-branch=stable \
+  --install-deps-from=flathub \
   --repo=flatpak_repo flatpak_build com.rbtswift.pad2psconnect.yml
 
 flatpak build-bundle flatpak_repo release/Pad2PS-Connect-0.1.0-x86_64.flatpak com.rbtswift.pad2psconnect
