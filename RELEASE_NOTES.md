@@ -1,3 +1,23 @@
+# Pad2PS Connect 1.0.6 — nova identidade visual
+
+Atualização focada na identidade visual: todos os ícones do ecossistema passaram a usar a arte oficial.
+
+## Novidades
+
+- Ícone do aplicativo atualizado no Desktop (`.png`, `.ico`, `icon-256`), no Flatpak e nos pacotes `.deb`/`.rpm`.
+- Android: ícones adaptativos novos (fundo em degradê + glifo de dispositivos), ícone redondo e telas de abertura (splash) refeitas.
+- Versão **1.0.6** (`versionCode 7`).
+
+# Pad2PS Connect 1.0.6 (English) — new visual identity
+
+Visual-identity release: every icon now uses the official artwork.
+
+## What's new
+
+- Updated app icon for Desktop (`.png`, `.ico`, `icon-256`), Flatpak, and `.deb`/`.rpm` packages.
+- Android: new adaptive icons (gradient background + devices glyph), round icon, and reworked splash screens.
+- Version **1.0.6** (`versionCode 7`).
+
 # Pad2PS Connect 1.0.5 — Fase 3: streaming e exploração remota
 
 Esta release adiciona **4 módulos avançados** e fecha o gerenciador em **20 módulos**.
